@@ -1,0 +1,164 @@
+<body bgcolor=black>
+<center><canvas id=canvas width=800 height=800></canvas>
+<script src=webgl.js></script>
+<script>
+
+function Scene() {
+    this.vertexShader = `#version 300 es
+    in vec3 aPos;
+    out vec3 vPos;
+    void main() {
+        gl_Position = vec4(aPos, 1.);
+        vPos = aPos;
+    }`;
+
+    this.fragmentShader = `#version 300 es
+    precision highp float;
+    uniform float uTime;
+    in vec3 vPos;
+    out vec4 fragColor;
+
+    // Scaling Factors
+    #define TIME_SPEED      0.30
+    #define ORBIT_SPACING   1.20
+    #define PLANET_SCALE    1.50
+    #define ORBIT_ALPHA     0.40
+
+    // Orbital Radii
+    #define R_MOON  (0.03 * ORBIT_SPACING)
+    #define R_MERC  (0.07 * ORBIT_SPACING)
+    #define R_VEN   (0.13 * ORBIT_SPACING)
+    #define R_EARTH (0.20 * ORBIT_SPACING)
+    #define R_MARS  (0.30 * ORBIT_SPACING)
+    #define R_JUP   (0.42 * ORBIT_SPACING)
+    #define R_SAT   (0.55 * ORBIT_SPACING)
+
+    // Orbital Angular Velocities omega (W)
+    #define W_EARTH 1.0
+    #define W_MOON  13.0
+    #define W_MERC  4.0
+    #define W_VEN   1.6
+    #define W_MARS  0.5
+    #define W_JUP   0.2
+    #define W_SAT   0.1
+
+    // Orbital Periods
+    #define TWO_PI      6.28318530718
+    #define PERIOD_MERC (TWO_PI * 1.0)
+    #define PERIOD_VEN  (TWO_PI * 5.0)
+    #define PERIOD_MARS (TWO_PI * 2.0)
+    #define PERIOD_JUP  (TWO_PI * 5.0)
+    #define PERIOD_SAT  (TWO_PI * 10.0)
+
+    #define STEPS_MERC  200
+    #define STEPS_VEN   250
+    #define STEPS_MARS  200
+    #define STEPS_JUP   250
+    #define STEPS_SAT   300
+
+    // Orbital & Planetary Colors
+    const vec3 COLOR_BG     = vec3(0.04);
+    const vec3 COLOR_EARTH  = vec3(0.20, 0.55, 0.90);
+    const vec3 COLOR_MOON   = vec3(0.85, 0.85, 0.85);
+    const vec3 COLOR_MERC   = vec3(0.65, 0.75, 0.80);
+    const vec3 COLOR_VEN    = vec3(0.90, 0.80, 0.35);
+    const vec3 COLOR_SUN    = vec3(1.00, 0.65, 0.10);
+    const vec3 COLOR_MARS   = vec3(0.90, 0.25, 0.15);
+    const vec3 COLOR_JUP    = vec3(0.85, 0.60, 0.30);
+    const vec3 COLOR_SAT    = vec3(0.75, 0.68, 0.45);
+
+    // Planetary Sizes
+    const float SIZE_EARTH  = 0.018 * PLANET_SCALE;
+    const float SIZE_MOON   = 0.010 * PLANET_SCALE;
+    const float SIZE_MERC   = 0.012 * PLANET_SCALE;
+    const float SIZE_VEN    = 0.016 * PLANET_SCALE;
+    const float SIZE_SUN    = 0.026 * PLANET_SCALE;
+    const float SIZE_MARS   = 0.015 * PLANET_SCALE;
+    const float SIZE_JUP    = 0.022 * PLANET_SCALE;
+    const float SIZE_SAT    = 0.020 * PLANET_SCALE;
+
+    const float LINE_THICKNESS = 0.0020;
+    const float LINE_SMOOTH    = 0.0005;
+
+    float drawDisk(vec2 uv, vec2 center, float radius) {
+        float d = length(uv - center);
+        return smoothstep(radius, radius - 0.0015, d);
+    }
+
+    float drawOrbit(vec2 uv, float rP, float wP, float rE, float wE, float totalPeriod, int steps) {
+        float minDist = 1e5;
+        float dt = totalPeriod / float(steps);
+        vec2 prevP = vec2(rP, 0.0) - vec2(rE, 0.0);
+
+        for (int i = 1; i <= 360; i++) {
+            if (i > steps) break;
+            float s = float(i) * dt;
+            vec2 posP = vec2(cos(wP * s), sin(wP * s)) * rP;
+            vec2 posE = vec2(cos(wE * s), sin(wE * s)) * rE;
+            vec2 p = posP - posE;
+
+            // Make sure to avoid NaN
+            vec2 pa = uv - prevP, ba = p - prevP;
+            float d2 = dot(ba, ba);
+            float h = d2 > 1e-8 ? clamp(dot(pa, ba) / d2, 0.0, 1.0) : 0.0;
+            minDist = min(minDist, length(pa - ba * h));
+            prevP = p;
+        }
+        return smoothstep(LINE_THICKNESS, LINE_SMOOTH, minDist);
+    }
+
+    void main() {
+        vec2 uv = vPos.xy;
+        vec3 color = COLOR_BG;
+
+        float t = uTime * TIME_SPEED;
+
+        //==============================================================
+        // 1. Orbit Rendering
+        vec3 orbitColor = vec3(0.0);
+        orbitColor += COLOR_SUN  * smoothstep(LINE_THICKNESS, LINE_SMOOTH, abs(length(uv) - R_EARTH));
+        orbitColor += COLOR_MOON * smoothstep(LINE_THICKNESS, LINE_SMOOTH, abs(length(uv) - R_MOON));
+        orbitColor += COLOR_MERC * drawOrbit(uv, R_MERC, W_MERC, R_EARTH, W_EARTH, PERIOD_MERC, STEPS_MERC);
+        orbitColor += COLOR_VEN  * drawOrbit(uv, R_VEN,  W_VEN,  R_EARTH, W_EARTH, PERIOD_VEN,  STEPS_VEN);
+        orbitColor += COLOR_MARS * drawOrbit(uv, R_MARS, W_MARS, R_EARTH, W_EARTH, PERIOD_MARS, STEPS_MARS);
+        orbitColor += COLOR_JUP  * drawOrbit(uv, R_JUP,  W_JUP,  R_EARTH, W_EARTH, PERIOD_JUP,  STEPS_JUP);
+        orbitColor += COLOR_SAT  * drawOrbit(uv, R_SAT,  W_SAT,  R_EARTH, W_EARTH, PERIOD_SAT,  STEPS_SAT);
+        orbitColor *= ORBIT_ALPHA;
+        color += orbitColor;
+
+        //==============================================================
+        // 2. Relative Positions of Planets
+        vec2 pEarth_helio = vec2(cos(W_EARTH * t), sin(W_EARTH * t)) * R_EARTH;
+
+        vec2 pEarth = vec2(0.0);
+        vec2 pSun   = -pEarth_helio;
+        vec2 pMoon  = vec2(cos(W_MOON * t), sin(W_MOON * t)) * R_MOON;
+        vec2 pMerc  = vec2(cos(W_MERC * t), sin(W_MERC * t)) * R_MERC - pEarth_helio;
+        vec2 pVen   = vec2(cos(W_VEN  * t), sin(W_VEN  * t)) * R_VEN  - pEarth_helio;
+        vec2 pMars  = vec2(cos(W_MARS * t), sin(W_MARS * t)) * R_MARS - pEarth_helio;
+        vec2 pJup   = vec2(cos(W_JUP  * t), sin(W_JUP  * t)) * R_JUP  - pEarth_helio;
+        vec2 pSat   = vec2(cos(W_SAT  * t), sin(W_SAT  * t)) * R_SAT  - pEarth_helio;
+
+        //==============================================================
+        // 3. Planetary Rendering
+        color = mix(color, COLOR_EARTH, drawDisk(uv, pEarth, SIZE_EARTH));
+        color = mix(color, COLOR_MOON,  drawDisk(uv, pMoon,  SIZE_MOON));
+        color = mix(color, COLOR_MERC,  drawDisk(uv, pMerc,  SIZE_MERC));
+        color = mix(color, COLOR_VEN,   drawDisk(uv, pVen,   SIZE_VEN));
+        color = mix(color, COLOR_SUN,   drawDisk(uv, pSun,   SIZE_SUN));
+        color = mix(color, COLOR_MARS,  drawDisk(uv, pMars,  SIZE_MARS));
+        color = mix(color, COLOR_JUP,   drawDisk(uv, pJup,   SIZE_JUP));
+        color = mix(color, COLOR_SAT,   drawDisk(uv, pSat,   SIZE_SAT));
+
+        fragColor = vec4(color, 1.0);
+    }`;
+
+    let startTime = Date.now() / 1000;
+    this.update = () => {
+        setUniform('1f', 'uTime', Date.now() / 1000 - startTime);
+    }
+}
+
+gl_start(canvas, new Scene());
+</script>
+</body>
