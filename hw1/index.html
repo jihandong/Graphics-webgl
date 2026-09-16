@@ -1,0 +1,192 @@
+/***********************************************************
+ * Ptolemaic Solar System Simulation
+ ***********************************************************/
+<body bgcolor=black>
+<center><canvas id=canvas width=800 height=800></canvas>
+<script src=webgl.js></script>
+<script>
+
+function Scene() {
+    this.vertexShader = `#version 300 es
+    in vec3 aPos;
+    out vec3 vPos;
+    void main() {
+        gl_Position = vec4(aPos, 1.);
+        vPos = aPos;
+    }`;
+
+    this.fragmentShader = `#version 300 es
+    precision highp float;
+    uniform float uTime;
+    in vec3 vPos;
+    out vec4 fragColor;
+
+    // Scaling Factors
+    #define TIME_SPEED      0.20
+    #define ORBIT_SPACING   1.20
+    #define PLANET_SCALE    1.50
+    #define ORBIT_ALPHA     0.40
+
+    // Orbital Radii
+    #define R_MOON  (0.04 * ORBIT_SPACING)
+    #define R_MERC  (0.07 * ORBIT_SPACING)
+    #define R_VEN   (0.13 * ORBIT_SPACING)
+    #define R_EARTH (0.20 * ORBIT_SPACING)
+    #define R_MARS  (0.30 * ORBIT_SPACING)
+    #define R_JUP   (0.42 * ORBIT_SPACING)
+    #define R_SAT   (0.55 * ORBIT_SPACING)
+
+    // Orbital Angular Velocities omega (W)
+    #define W_EARTH 1.0
+    #define W_MOON  13.0
+    #define W_MERC  4.0
+    #define W_VEN   1.625
+    #define W_MARS  0.5333
+    #define W_JUP   0.0833
+    #define W_SAT   0.1 // 0.0333, 
+
+    // Orbital Periods
+    // @note Wihtout specifying, the orbit cannot close properly
+    #define TWO_PI      6.28318530718
+    #define PERIOD_MERC (TWO_PI * 1.0)
+    #define PERIOD_VEN  (TWO_PI * 8.0)
+    #define PERIOD_MARS (TWO_PI * 15.0)
+    #define PERIOD_JUP  (TWO_PI * 12.0)
+    #define PERIOD_SAT  (TWO_PI * 10.0)
+    #define STEPS_LOW 100
+    #define STEPS_MID 200
+    #define STEPS_HIGH 360
+
+    // Orbital & Planetary Colors
+    const vec3 COLOR_BG     = vec3(0.03, 0.03, 0.05);
+    const vec3 COLOR_SUN    = vec3(1.00, 0.65, 0.05);
+    const vec3 COLOR_MOON   = vec3(0.92, 0.94, 0.98);
+    const vec3 COLOR_MERC   = vec3(0.48, 0.52, 0.58);
+    const vec3 COLOR_VEN    = vec3(0.96, 0.90, 0.68);
+    const vec3 COLOR_EARTH  = vec3(0.12, 0.58, 0.95);
+    const vec3 COLOR_MARS   = vec3(0.92, 0.28, 0.18);
+    const vec3 COLOR_JUP    = vec3(0.80, 0.45, 0.20);
+    const vec3 COLOR_SAT    = vec3(0.82, 0.75, 0.52);
+
+    // Planetary Sizes
+    const float SIZE_EARTH  = 0.018 * PLANET_SCALE;
+    const float SIZE_MOON   = 0.013 * PLANET_SCALE;
+    const float SIZE_MERC   = 0.014 * PLANET_SCALE;
+    const float SIZE_VEN    = 0.016 * PLANET_SCALE;
+    const float SIZE_SUN    = 0.026 * PLANET_SCALE;
+    const float SIZE_MARS   = 0.015 * PLANET_SCALE;
+    const float SIZE_JUP    = 0.022 * PLANET_SCALE;
+    const float SIZE_SAT    = 0.020 * PLANET_SCALE;
+
+    const float EDGE_OUT    = 0.0024;
+    const float EDGE_IN     = 0.0010;
+    const float EDGE_SMOOTH = 0.0015; // Avoid edge aliasing
+
+    float drawDisk(vec2 uv, vec2 center, float radius) {
+        float d = length(uv - center);
+        return smoothstep(radius, radius - EDGE_SMOOTH, d);
+    }
+
+    // TODO: actually not moon phase seen on earth, but above the solar system.
+    // A bit complex to implement the real effect, need some 3D geometry.
+    vec4 drawMoonPhase(vec2 uv, vec2 pMoon, vec2 pSun, float radius) {
+        float diskMask = drawDisk(uv, pMoon, radius);
+        float illum = dot((uv - pMoon) / radius, normalize(pSun - pMoon));
+        float daySide = smoothstep(-0.05, 0.05, illum);
+        vec3 moonColor = mix(COLOR_MOON * 0.20, COLOR_MOON, daySide);
+        return vec4(moonColor, diskMask);
+    }
+
+    vec4 drawSun(vec2 uv, vec2 pSun, float radius, float t) {
+        vec2 rel = uv - pSun;
+        float d = length(rel);
+        float core = smoothstep(radius, radius - EDGE_SMOOTH, d);
+        float corona = smoothstep(radius * 2.2, radius * 0.8, d);
+        float angle = atan(rel.y, rel.x);
+        float rays = sin(angle * 12.0 + t * 2.5) * 0.5 + 0.5;
+        float alpha = clamp(core + corona * (0.22 + 0.13 * rays), 0.0, 1.0);
+        return vec4(COLOR_SUN, alpha);
+    }
+
+    // XXX: Should precompute into a texture but seems no need for this inital assignment.
+    float drawOrbit(vec2 uv, float rP, float wP, float rE, float wE, float totalPeriod, int steps) {
+        float dt = totalPeriod / float(steps);
+        vec2 prevP = vec2(rP, 0.0) - vec2(rE, 0.0);
+        float minDist = 1e5;
+
+        // @note Split orbit into small segments to caculate distance seperately.
+        for (int i = 1; i <= steps; i++) {
+            float s = float(i) * dt;
+            vec2 posP = vec2(cos(wP * s), sin(wP * s)) * rP; // Planet position
+            vec2 posE = vec2(cos(wE * s), sin(wE * s)) * rE; // Earth position
+            vec2 p = posP - posE; // Relative position of Planet
+
+            // Manual SDF: distance between uv to line prevP -> p
+            vec2 pa = uv - prevP;
+            vec2 ba = p - prevP;
+            float d2 = dot(ba, ba);
+            float h = d2 > 1e-8 ? clamp(dot(pa, ba) / d2, 0.0, 1.0) : 0.0; // Avoid NaN
+            minDist = min(minDist, length(pa - ba * h));
+            prevP = p;
+        }
+        return smoothstep(EDGE_OUT, EDGE_IN, minDist);
+    }
+
+    void main() {
+        vec2 uv = vPos.xy;
+        vec3 color = COLOR_BG;
+
+        float t = uTime * TIME_SPEED;
+
+        //==============================================================
+        // 1. Orbit Rendering
+        vec3 orbitColor = vec3(0.0);
+
+        orbitColor += COLOR_SUN  * smoothstep(EDGE_OUT, EDGE_IN, abs(length(uv) - R_EARTH));
+        orbitColor += COLOR_MOON * smoothstep(EDGE_OUT, EDGE_IN, abs(length(uv) - R_MOON));
+        orbitColor += COLOR_MERC * drawOrbit(uv, R_MERC, W_MERC, R_EARTH, W_EARTH, PERIOD_MERC, STEPS_LOW);
+        orbitColor += COLOR_VEN  * drawOrbit(uv, R_VEN,  W_VEN,  R_EARTH, W_EARTH, PERIOD_VEN, STEPS_MID);
+        orbitColor += COLOR_MARS * drawOrbit(uv, R_MARS, W_MARS, R_EARTH, W_EARTH, PERIOD_MARS, STEPS_HIGH);
+        orbitColor += COLOR_JUP  * drawOrbit(uv, R_JUP,  W_JUP,  R_EARTH, W_EARTH, PERIOD_JUP, STEPS_MID);
+        orbitColor += COLOR_SAT  * drawOrbit(uv, R_SAT,  W_SAT,  R_EARTH, W_EARTH, PERIOD_SAT, STEPS_MID);
+        orbitColor *= ORBIT_ALPHA;
+        color += orbitColor;
+
+        //==============================================================
+        // 2. Relative Positions of Planets
+        vec2 pEarthSolar = vec2(cos(W_EARTH * t), sin(W_EARTH * t)) * R_EARTH;
+        vec2 pEarth = vec2(0.0);
+        vec2 pSun   = -pEarthSolar;
+        vec2 pMoon  = vec2(cos(W_MOON * t), sin(W_MOON * t)) * R_MOON;
+        vec2 pMerc  = vec2(cos(W_MERC * t), sin(W_MERC * t)) * R_MERC - pEarthSolar;
+        vec2 pVen   = vec2(cos(W_VEN  * t), sin(W_VEN  * t)) * R_VEN  - pEarthSolar;
+        vec2 pMars  = vec2(cos(W_MARS * t), sin(W_MARS * t)) * R_MARS - pEarthSolar;
+        vec2 pJup   = vec2(cos(W_JUP  * t), sin(W_JUP  * t)) * R_JUP  - pEarthSolar;
+        vec2 pSat   = vec2(cos(W_SAT  * t), sin(W_SAT  * t)) * R_SAT  - pEarthSolar;
+
+        //==============================================================
+        // 3. Planetary Rendering
+        color = mix(color, COLOR_EARTH, drawDisk(uv, pEarth, SIZE_EARTH));
+        vec4 sunTex = drawSun(uv, pSun, SIZE_SUN, t);
+        color = mix(color, sunTex.rgb, sunTex.a);
+        vec4 moonTex = drawMoonPhase(uv, pMoon, pSun, SIZE_MOON);
+        color = mix(color, moonTex.rgb, moonTex.a);
+        color = mix(color, COLOR_MERC,  drawDisk(uv, pMerc,  SIZE_MERC));
+        color = mix(color, COLOR_VEN,   drawDisk(uv, pVen,   SIZE_VEN));
+        color = mix(color, COLOR_MARS,  drawDisk(uv, pMars,  SIZE_MARS));
+        color = mix(color, COLOR_JUP,   drawDisk(uv, pJup,   SIZE_JUP));
+        color = mix(color, COLOR_SAT,   drawDisk(uv, pSat,   SIZE_SAT));
+
+
+        fragColor = vec4(color, 1.0);
+    }`;
+
+    let startTime = Date.now() / 1000;
+    this.update = () => {
+        setUniform('1f', 'uTime', Date.now() / 1000 - startTime);
+    }
+}
+
+gl_start(canvas, new Scene());
+</script>
+</body>
