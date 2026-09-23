@@ -13,6 +13,20 @@ const helixRadius = 0.45;
 const largeRadius = 0.08;
 const smallRadius = 0.035;
 
+// Base colors: Large sphere (Backbone) + 4 Bases (A, T, C, G)
+const largeCol = [0.25, 0.25, 0.25]; // Backbone
+const baseA    = [0.85, 0.15, 0.15]; // Base A: Rich red
+const baseT    = [0.15, 0.45, 0.85]; // Base T: Rich blue
+const baseC    = [0.15, 0.75, 0.25]; // Base C: Rich green
+const baseG    = [0.85, 0.55, 0.10]; // Base G: Rich amber
+
+const basePairs = [
+    [baseA, baseT],
+    [baseC, baseG],
+    [baseT, baseA],
+    [baseG, baseC]
+];
+
 const axis = [0.3, 1.0, 0.2];
 const rotSpeed = 0.8;
 const centerZ = -2.5;
@@ -61,6 +75,7 @@ function Scene() {
     // All uniforms (data values are sent from CPU)
     uniform float uTime;
     uniform vec4 uS[` + NS + `];
+    uniform vec3 uCol[` + NS + `];
     uniform vec3 uL[` + NL + `];
     uniform vec3 uC[` + NL + `];
 
@@ -91,25 +106,30 @@ function Scene() {
 
         // Find the nearest sphere along the ray
         float tMin = 1000.;
+        int hitIdx = -1;
         for (int i = 0 ; i < ` + NS + ` ; i++) {
             float t = raySphere(V, W, uS[i]);
             if (t >= 0. && t < tMin) {
                 tMin = t;
-
-                // Find the point on the sphere surface
-                vec3 P = V + t * W;
-
-                // Find the surface normal
-                vec3 N = normalize(P - uS[i].xyz);
-
-                // Do diffuse shading
-                vec3 c = vec3(.1); // Environment light
-                for (int j = 0 ; j < ` + NL + ` ; j++)
-                    c += .8 * max(0., dot(N, uL[j])) * uC[j];
-
-                // Do gamma color correction
-                fragColor = vec4(sqrt(c), 1.);
+                hitIdx = i;
             }
+        }
+
+        if (hitIdx >= 0) {
+            // Find the point on the sphere surface
+            vec3 P = V + tMin * W;
+
+            // Find the surface normal
+            vec3 N = normalize(P - uS[hitIdx].xyz);
+
+            // Do diffuse shading with base color
+            vec3 baseColor = uCol[hitIdx];
+            vec3 c = baseColor * .15; // Environment light
+            for (int j = 0 ; j < ` + NL + ` ; j++)
+                c += baseColor * .8 * max(0., dot(N, uL[j])) * uC[j];
+
+            // Do gamma color correction
+            fragColor = vec4(sqrt(c), 1.);
         }
     }`;
 
@@ -123,6 +143,7 @@ function Scene() {
 
         // Send spheres data to fragment shader
         let S = [];
+        let Col = [];
         let halfIndex = (numPairs - 1) / 2;
 
         for (let i = 0 ; i < numPairs ; i++) {
@@ -138,20 +159,25 @@ function Scene() {
 
             let posA = transformPoint([xA, y, zA], axis);
             S.push(posA[0], posA[1], posA[2] + centerZ, largeRadius);
+            Col.push(...largeCol);
 
             let posB = transformPoint([xB, y, zB], axis);
             S.push(posB[0], posB[1], posB[2] + centerZ, largeRadius);
+            Col.push(...largeCol);
 
-            // Add the small spheres for the keys
+            // Add the small spheres for the keys on the rung
+            let pair = basePairs[i % 4];
             for (let k = 1 ; k <= keysPerRung ; k++) {
                 let s = k / (keysPerRung + 1);
                 let xKey = xA * (1 - s) + xB * s;
                 let zKey = zA * (1 - s) + zB * s;
                 let posKey = transformPoint([xKey, y, zKey], axis);
                 S.push(posKey[0], posKey[1], posKey[2] + centerZ, smallRadius);
+                Col.push(...(s < 0.5 ? pair[0] : pair[1]));
             }
         }
         setUniform('4fv', 'uS', S);
+        setUniform('3fv', 'uCol', Col);
 
         // Send light source directions to fragment shader
         let t1 = time * 0.7, t2 = time * 1.1, t3 = time * 0.4;
