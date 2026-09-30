@@ -10,10 +10,10 @@ let normalize = v => {
    return [ v[0] / s, v[1] / s, v[2] / s ];
 }
 
-// Declare number of spheres and number of light sources
-
-const NS = 5;
+// Declare number of cubes and number of light sources
+const NC = 5;
 const NL = 2;
+const SR = 0.18; // Cube half-width
 
 function Scene() {
    // The vertex shader
@@ -32,10 +32,10 @@ function Scene() {
    // All uniforms (data values are sent from CPU)
    uniform float uTime;
 
-   uniform vec4 uSG[` + NS + `]; // Sphere geometry: center (xyz) and radius (w)
-   uniform vec3 uSA[` + NS + `]; // Sphere ambient color(Environmental color)
-   uniform vec3 uSD[` + NS + `]; // Sphere diffuse color
-   uniform vec4 uSS[` + NS + `]; // Sphere specular color (rgb) and exponent (a)
+   uniform vec4 uCG[` + NC + `]; // Cube geometry: center (xyz) half-width (w)
+   uniform vec3 uCA[` + NC + `]; // Cube ambient color(Environmental color)
+   uniform vec3 uCD[` + NC + `]; // Cube diffuse color
+   uniform vec4 uCS[` + NC + `]; // Cube specular color (rgb) and exponent (a)
    uniform vec3 uLG[` + NL + `]; // Light source directions
    uniform vec3 uLC[` + NL + `]; // Light source colors
 
@@ -43,23 +43,44 @@ function Scene() {
    out vec4 fragColor;
    const float fl = 3.; // Focal length of the camera
 
-   // A function to trace a ray to a sphere
-   float raySphere(vec3 V, vec3 W, vec4 S, out vec3 P, out vec3 N) {
-      V -= S.xyz;
-      float r = S.w;
-      float VW = dot(V, W);
-      float VV = dot(V, V);
-      float d = VW * VW - (VV - r*r);
-      if (d < 0.) return -1.;
-      float t = -VW - sqrt(d);
-      P = V + S.xyz + t * W;
-      N = normalize(P - S.xyz);
-      return t;
+   // A function to trace a ray to a cube
+   float rayCube(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
+      vec4 V4 = vec4(V, 1.);
+      vec4 W4 = vec4(W, 0.);
+      vec4 Ps[] = vec4[](
+         vec4(-1, 0, 0, C.x - C.w), // xlo
+         vec4( 1, 0, 0,-C.x - C.w), // xhi
+         vec4(0, -1, 0, C.y - C.w), // ylo
+         vec4(0,  1, 0,-C.y - C.w), // yhi
+         vec4(0, 0, -1, C.z - C.w), // zlo
+         vec4(0, 0,  1,-C.z - C.w)  // zhi
+      );
+      float t0 = -1e10;
+      float t1 = 1e10;
+      int entered = -1;
+      for (int i = 0; i < Ps.length(); i++) {
+         float WP = dot(W, Ps[i].xyz);
+         if (abs(WP) < 1e-6) continue;
+         float t = - dot(V4, Ps[i]) / WP;
+         if (WP < 0. && t > t0) { // Enters
+            t0 = t;
+            entered = i;
+         }
+         if (WP > 0. && t < t1) { // Emerge out
+            t1 = t;
+         }
+      }
+      if (t0 < t1 && entered >= 0) { // hitted
+         P = V + t0 * W;
+         N = Ps[entered].xyz;
+         return t0;
+      }
+      return -1.;
    }
 
-   float raySphere(vec3 V, vec3 W, vec4 S) {
+   float rayCube(vec3 V, vec3 W, vec4 C) {
       vec3 P, N;
-      return raySphere(V, W, S, P, N);
+      return rayCube(V, W, C, P, N);
    }
 
    void main() {
@@ -69,28 +90,28 @@ function Scene() {
       vec3 V = vec3(0.);
       vec3 W = normalize(vec3(vPos.xy, -fl));
 
-      // Find the nearest sphere along the ray
+      // Find the nearest cube along the ray
       float tMin = 1000.;
-      for (int i = 0 ; i < ` + NS + ` ; i++) {
+      for (int i = 0 ; i < ` + NC  + ` ; i++) {
          vec3 P, N; // Find the intersection point and surface normal
-         float t = raySphere(V, W, uSG[i], P, N);
+         float t = rayCube(V, W, uCG[i], P, N);
          if (t >= 0. && t < tMin) {
             tMin = t;
             fragColor = vec4(1.);
-            vec3 c = uSA[i]; // Ambient component of lighting
+            vec3 c = uCA[i]; // Ambient component of lighting
 
 	         // Add diffuse and specular components from every light source
             for (int j = 0 ; j < ` + NL + ` ; j++) {
 	            vec3 L = uLG[j];
 	            vec3 R = 2. * dot(N,L) * N - L;
-               vec3 cj = .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
-	               + pow(max(0., dot(-W,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+               vec3 cj = .8 * max(0., dot(N, L)) * uCD[i] * uLC[j]
+	               + pow(max(0., dot(-W,R)), uCS[i].a) * uCS[i].rgb * uLC[j];
 
                // See whether this point is in shadow from this light source.
                vec3 Ws = L;
                vec3 Vs = P + .001 * L;
-               for (int i = 0 ; i < ` + NS + ` ; i++)
-	               if (raySphere(Vs, Ws, uSG[i]) > 0.)
+               for (int i = 0 ; i < ` + NC  + ` ; i++)
+	               if (rayCube(Vs, Ws, uCG[i]) > 0.)
 		               cj = vec3(0.);
                c += cj;
             }
@@ -101,17 +122,17 @@ function Scene() {
 	         vec3 Vr = P + .001 * Wr;
 
             float tMin = 1000.;
-            for (int i = 0 ; i < ` + NS + ` ; i++) {
+            for (int i = 0 ; i < ` + NC  + ` ; i++) {
                vec3 P, N;
-	            float t = raySphere(Vr, Wr, uSG[i], P, N);
+	            float t = rayCube(Vr, Wr, uCG[i], P, N);
 	            if (t >= 0. && t < tMin) {
 	               tMin = t;
-                  cr = uSA[i];
+                  cr = uCA[i];
 	               for (int j = 0 ; j < ` + NL + ` ; j++) {
 	                  vec3 L = uLG[j];
 	                  vec3 R = 2. * dot(N,L) * N - L;
-		               cr += .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
-	                     + pow(max(0., dot(-Wr,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+		               cr += .8 * max(0., dot(N, L)) * uCD[i] * uLC[j]
+	                     + pow(max(0., dot(-Wr,R)), uCS[i].a) * uCS[i].rgb * uLC[j];
 	               }
                }
 	         }
@@ -130,30 +151,29 @@ function Scene() {
       // Send current time to fragment shader
       let time = Date.now() / 1000 - startTime;
       setUniform('1f', 'uTime', time);
-
-      // Send spheres data to fragment shader
-      let SG = [];
-      let SA = [];
-      let SD = [];
-      let SS = [];
+      // Send cubes data to fragment shader
+      let CG = [];
+      let CA = [];
+      let CD = [];
+      let CS = [];
       let radius = .5;
-      for (let i = 0 ; i < NS ; i++) {
-         let theta = 2 * Math.PI * i / NS + time / 10;
-         SG.push(radius * Math.sin(2 * theta),
+      for (let i = 0 ; i < NC; i++) {
+         let theta = 2 * Math.PI * i / NC  + time / 10;
+         CG.push(radius * Math.sin(2 * theta),
 	         radius * Math.cos(theta),
-	         -2.5 + .3 * Math.sin(theta), .25);
+	         -2.5 + .3 * Math.sin(theta), SR);
          let c = [.5 + .5 * Math.sin(2 * i),
                   .5 + .5 * Math.sin(3 * i),
                   .5 + .5 * Math.sin(4 * i),];
-	      SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
-	      SD.push(c);
-	      SS.push(1,1,1,50);
+	      CA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
+	      CD.push(c);
+	      CS.push(1,1,1,50);
       }
 
-      setUniform('4fv', 'uSG', SG.flat());
-      setUniform('3fv', 'uSA', SA.flat());
-      setUniform('3fv', 'uSD', SD.flat());
-      setUniform('4fv', 'uSS', SS.flat());
+      setUniform('4fv', 'uCG', CG.flat());
+      setUniform('3fv', 'uCA', CA.flat());
+      setUniform('3fv', 'uCD', CD.flat());
+      setUniform('4fv', 'uCS', CS.flat());
 
       // Send light source directions to fragment shader
       let LG = [[2,1,1], [0,-1,0]];
