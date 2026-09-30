@@ -13,7 +13,7 @@ let normalize = v => {
 // Declare number of cubes and number of light sources
 const NC = 5;
 const NL = 2;
-const SR = 0.18; // Cube half-width
+const SR = 0.25; // Outer radius
 
 function Scene() {
    // The vertex shader
@@ -73,14 +73,15 @@ function Scene() {
    // do while(false) cause compilation error which crash the browser
 
    // A function to trace a ray to a cube
-   float rayShape(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
+   float rayCube(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
+      float r = C.w / sqrt(3.);
       vec4 F[] = vec4[](
-         vec4(-1, 0, 0, C.x - C.w), // xlo
-         vec4( 1, 0, 0,-C.x - C.w), // xhi
-         vec4(0, -1, 0, C.y - C.w), // ylo
-         vec4(0,  1, 0,-C.y - C.w), // yhi
-         vec4(0, 0, -1, C.z - C.w), // zlo
-         vec4(0, 0,  1,-C.z - C.w)  // zhi
+         vec4(-1, 0, 0, C.x - r), // xlo
+         vec4( 1, 0, 0,-C.x - r), // xhi
+         vec4(0, -1, 0, C.y - r), // ylo
+         vec4(0,  1, 0,-C.y - r), // yhi
+         vec4(0, 0, -1, C.z - r), // zlo
+         vec4(0, 0,  1,-C.z - r)  // zhi
       );
       float T;
       RAY_POLY(T, V, W, F, P, N);
@@ -88,16 +89,54 @@ function Scene() {
    }
 
    float rayOctahedron(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
-      const float k = 1. / sqrt(3.);
-      vec4 F[] = vec4[](
-         vec4( k,  k,  k, -dot(vec3( k,  k,  k), C.xyz) - C.w),
-         vec4( k,  k, -k, -dot(vec3( k,  k, -k), C.xyz) - C.w),
-         vec4( k, -k,  k, -dot(vec3( k, -k,  k), C.xyz) - C.w),
-         vec4( k, -k, -k, -dot(vec3( k, -k, -k), C.xyz) - C.w),
-         vec4(-k,  k,  k, -dot(vec3(-k,  k,  k), C.xyz) - C.w),
-         vec4(-k,  k, -k, -dot(vec3(-k,  k, -k), C.xyz) - C.w),
-         vec4(-k, -k,  k, -dot(vec3(-k, -k,  k), C.xyz) - C.w),
-         vec4(-k, -k, -k, -dot(vec3(-k, -k, -k), C.xyz) - C.w)
+      float k = 1.0 / sqrt(3.);
+      vec3 kC = C.xyz / sqrt(3.);
+      float kW = C.w / sqrt(3.);
+      vec4 F[8] = vec4[8](
+         vec4( k,  k,  k, -kC.x - kC.y - kC.z - kW),
+         vec4( k,  k, -k, -kC.x - kC.y + kC.z - kW),
+         vec4( k, -k,  k, -kC.x + kC.y - kC.z - kW),
+         vec4( k, -k, -k, -kC.x + kC.y + kC.z - kW),
+         vec4(-k,  k,  k,  kC.x - kC.y - kC.z - kW),
+         vec4(-k,  k, -k,  kC.x - kC.y + kC.z - kW),
+         vec4(-k, -k,  k,  kC.x + kC.y - kC.z - kW),
+         vec4(-k, -k, -k,  kC.x + kC.y + kC.z - kW)
+      );
+      float T;
+      RAY_POLY(T, V, W, F, P, N);
+      return T;
+   }
+
+float rayIcosahedron(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
+      float phi = (1. + sqrt(5.)) * 0.5;
+      float a = 1. / sqrt(3.);
+      float b = phi / sqrt(3.);
+      float c = (1. / phi) / sqrt(3.);
+      float r_in = C.w * (phi * phi) / sqrt(3. * (phi * phi + 1.));
+      vec3 aC = a * C.xyz;
+      vec3 bC = b * C.xyz;
+      vec3 cC = c * C.xyz;
+      vec4 F[20] = vec4[20](
+         vec4( a,  a,  a, -aC.x - aC.y - aC.z - r_in),
+         vec4( a,  a, -a, -aC.x - aC.y + aC.z - r_in),
+         vec4( a, -a,  a, -aC.x + aC.y - aC.z - r_in),
+         vec4( a, -a, -a, -aC.x + aC.y + aC.z - r_in),
+         vec4(-a,  a,  a,  aC.x - aC.y - aC.z - r_in),
+         vec4(-a,  a, -a,  aC.x - aC.y + aC.z - r_in),
+         vec4(-a, -a,  a,  aC.x + aC.y - aC.z - r_in),
+         vec4(-a, -a, -a,  aC.x + aC.y + aC.z - r_in),
+         vec4( 0.,  b,  c, -bC.y - cC.z - r_in),
+         vec4( 0.,  b, -c, -bC.y + cC.z - r_in),
+         vec4( 0., -b,  c,  bC.y - cC.z - r_in),
+         vec4( 0., -b, -c,  bC.y + cC.z - r_in),
+         vec4( c,  0.,  b, -cC.x - bC.z - r_in),
+         vec4( c,  0., -b, -cC.x + bC.z - r_in),
+         vec4(-c,  0.,  b,  cC.x - bC.z - r_in),
+         vec4(-c,  0., -b,  cC.x + bC.z - r_in),
+         vec4( b,  c,  0., -bC.x - cC.y - r_in),
+         vec4( b, -c,  0., -bC.x + cC.y - r_in),
+         vec4(-b,  c,  0.,  bC.x - cC.y - r_in),
+         vec4(-b, -c,  0.,  bC.x + cC.y - r_in)
       );
       float T;
       RAY_POLY(T, V, W, F, P, N);
@@ -105,7 +144,8 @@ function Scene() {
    }
 
    float rayShape(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N, int i) {
-      if (i == 0) return rayShape(V, W, C, P, N);
+      if (i == 0) return rayCube(V, W, C, P, N);
+      else if (i == 1) return rayIcosahedron(V, W, C, P, N);
       else return rayOctahedron(V, W, C, P, N);
    }
 
