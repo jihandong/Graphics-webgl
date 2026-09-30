@@ -13,7 +13,7 @@ let normalize = v => {
 // Declare number of cubes and number of light sources
 const NC = 5;
 const NL = 2;
-const SR = 0.2; // Cube half-width
+const SR = 0.18; // Cube half-width
 
 function Scene() {
    // The vertex shader
@@ -90,14 +90,14 @@ function Scene() {
    float rayOctahedron(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
       const float k = 1. / sqrt(3.);
       vec4 F[] = vec4[](
-         vec4( k,  k,  k, -C.x - C.y - C.z - C.w),
-         vec4( k,  k, -k, -C.x - C.y + C.z - C.w),
-         vec4( k, -k,  k, -C.x + C.y - C.z - C.w),
-         vec4( k, -k, -k, -C.x + C.y + C.z - C.w),
-         vec4(-k,  k,  k,  C.x - C.y - C.z - C.w),
-         vec4(-k,  k, -k,  C.x - C.y + C.z - C.w),
-         vec4(-k, -k,  k,  C.x + C.y - C.z - C.w),
-         vec4(-k, -k, -k,  C.x + C.y + C.z - C.w)
+         vec4( k,  k,  k, -dot(vec3( k,  k,  k), C.xyz) - C.w),
+         vec4( k,  k, -k, -dot(vec3( k,  k, -k), C.xyz) - C.w),
+         vec4( k, -k,  k, -dot(vec3( k, -k,  k), C.xyz) - C.w),
+         vec4( k, -k, -k, -dot(vec3( k, -k, -k), C.xyz) - C.w),
+         vec4(-k,  k,  k, -dot(vec3(-k,  k,  k), C.xyz) - C.w),
+         vec4(-k,  k, -k, -dot(vec3(-k,  k, -k), C.xyz) - C.w),
+         vec4(-k, -k,  k, -dot(vec3(-k, -k,  k), C.xyz) - C.w),
+         vec4(-k, -k, -k, -dot(vec3(-k, -k, -k), C.xyz) - C.w)
       );
       float T;
       RAY_POLY(T, V, W, F, P, N);
