@@ -43,11 +43,45 @@ function Scene() {
    out vec4 fragColor;
    const float fl = 3.; // Focal length of the camera
 
+   //vec4( 1,  1,  1, -C.x - C.y - C.z - C.w),
+   //vec4( 1,  1, -1, -C.x - C.y + C.z - C.w),
+   //vec4( 1, -1,  1, -C.x + C.y - C.z - C.w),
+   //vec4( 1, -1, -1, -C.x + C.y + C.z - C.w),
+   //vec4(-1,  1,  1,  C.x - C.y - C.z - C.w),
+   //vec4(-1,  1, -1,  C.x - C.y + C.z - C.w),
+   //vec4(-1, -1,  1,  C.x + C.y - C.z - C.w),
+   //vec4(-1, -1, -1,  C.x + C.y + C.z - C.w)
+
+   #define RAY_POLY(T_, V_, W_, F_, P_, N_) \
+   do { \
+      vec4 V4 = vec4((V), 1.); \
+      float t0 = -1e10; \
+      float t1 = 1e10; \
+      int entered = -1; \
+      for (int i = 0; i < (F_).length(); i++) { \
+         float WP = dot((W_), (F_)[i].xyz); \
+         if (abs(WP) >= 1e-6) { \
+            float t = -dot(V4, (F_)[i]) / WP; \
+            if (WP < 0. && t > t0) { \
+               t0 = t; \
+               entered = i; \
+            } \
+            if (WP > 0. && t < t1) \
+               t1 = t; \
+         } \
+      } \
+      if (t0 < t1 && entered >= 0) { \
+         (P_) = (V_) + t0 * (W_); \
+         (N_) = (F_)[entered].xyz; \
+         (T_) = t0; \
+      } else { \
+         (T_) = -1.; \
+      } \
+   } while (false)
+
    // A function to trace a ray to a cube
    float rayCube(vec3 V, vec3 W, vec4 C, out vec3 P, out vec3 N) {
-      vec4 V4 = vec4(V, 1.);
-      vec4 W4 = vec4(W, 0.);
-      vec4 Ps[] = vec4[](
+      vec4 F[] = vec4[](
          vec4(-1, 0, 0, C.x - C.w), // xlo
          vec4( 1, 0, 0,-C.x - C.w), // xhi
          vec4(0, -1, 0, C.y - C.w), // ylo
@@ -55,27 +89,30 @@ function Scene() {
          vec4(0, 0, -1, C.z - C.w), // zlo
          vec4(0, 0,  1,-C.z - C.w)  // zhi
       );
+      vec4 V4 = vec4(V, 1.);
+
       float t0 = -1e10;
       float t1 = 1e10;
       int entered = -1;
-      for (int i = 0; i < Ps.length(); i++) {
-         float WP = dot(W, Ps[i].xyz);
-         if (abs(WP) < 1e-6) continue;
-         float t = - dot(V4, Ps[i]) / WP;
-         if (WP < 0. && t > t0) { // Enters
-            t0 = t;
-            entered = i;
-         }
-         if (WP > 0. && t < t1) { // Emerge out
-            t1 = t;
+      for (int i = 0; i < F.length(); i++) {
+         float WP = dot(W, (F)[i].xyz);
+         if (abs(WP) >= 1e-6) {
+            float t = -dot(V4, F[i]) / WP;
+            if (WP < 0. && t > t0) {
+               t0 = t;
+               entered = i;
+            }
+            if (WP > 0. && t < t1)
+               t1 = t;
          }
       }
-      if (t0 < t1 && entered >= 0) { // hitted
+      if (t0 < t1 && entered >= 0) {
          P = V + t0 * W;
-         N = Ps[entered].xyz;
+         N = F[entered].xyz;
          return t0;
+      } else {
+         return -1.;
       }
-      return -1.;
    }
 
    float rayCube(vec3 V, vec3 W, vec4 C) {
