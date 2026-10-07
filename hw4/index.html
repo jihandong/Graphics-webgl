@@ -4,7 +4,6 @@
 <script>
 
 // Track the user's cursor
-
 let r = canvas.getBoundingClientRect(), cursor = [0,0,0];
 let setCursor = (e, z) => cursor = [ (e.clientX - r.left) / canvas.width * 2 - 1,
                                     1 - (e.clientY - r.top) / canvas.height * 2,
@@ -69,40 +68,25 @@ function Scene() {
    precision highp float;
 
    // All uniforms (data values are sent from CPU)
-
    uniform float uTime;
    uniform vec3 uCursor;
-   uniform mat4 uMF;
-   uniform mat4 uMI;
+   //uniform mat4 uMF;
+   //uniform mat4 uMI;
 
-   uniform vec3 uSA[` + NS + `];
-   uniform vec3 uSD[` + NS + `];
-   uniform vec4 uSS[` + NS + `];
-   uniform mat4 uSM[` + NS + `];
+   uniform vec3 uSA[` + NS + `]; // Ambient color per object.
+   uniform vec3 uSD[` + NS + `]; // Diffuse color per object.
+   uniform vec4 uSS[` + NS + `]; // Specular RGB; alpha is shininess.
+   uniform mat4 uSM[` + NS + `]; // Inverse object transform for face planes.
 
-   uniform vec3 uLG[` + NL + `];
-   uniform vec3 uLC[` + NL + `];
+   uniform vec3 uLG[` + NL + `]; // Normalized direction per light.
+   uniform vec3 uLC[` + NL + `]; // Color per light.
 
    in  vec3 vPos;
    out vec4 fragColor;
 
    // Focal length of the camera
-
    float fl = 3.;
-   float s = sin(.5), c = cos(.5);
-   mat4 MF = mat4(
-      .8,.6,0,0,
-      -.6,.8,0,0,
-      0,0,1,0,
-      0,0,0,1);
 
-   mat4 MI = mat4(
-      .8,-.6,0,0,
-      .6,.8,0,0,
-      0,0,1,0,
-      0,0,0,1);
-
-   // ?
    float rayPlane(vec3 V, vec3 W, vec4 S) {
       return -dot(vec4(V,1.),S) / dot(vec4(W,0.),S);
    }
@@ -156,7 +140,6 @@ function Scene() {
    }
 
    void main() {
-
       fragColor = vec4(0.);
 
       // Define the ray from the eye to this pixel
@@ -239,6 +222,7 @@ function Scene() {
       let SA = [];
       let SD = [];
       let SS = [];
+
       let radius = .5;
       for (let i = 0 ; i < NS ; i++) {
          let theta = 2 * Math.PI * i / NS + time / 10;
