@@ -250,12 +250,24 @@ function Scene() {
       return vec4(0., 0., 0., -1.); // ERROR:Should not be here
    }
 
+   // XXX: For interational effects, reverse the color of objects
+   void loadMaterialColors(int index, out vec3 ambient, out vec3 diffuse) {
+      ambient = uSA[index];
+      diffuse = uSD[index];
+      if (rayShape(vec3(0.), normalize(vec3(uCursor.xy, -fl)), uSM[index], index).w > 0.) {
+         ambient = vec3(.2) - ambient;
+         diffuse = vec3(1.) - diffuse;
+      }
+   }
+
    vec3 phongShading(vec3 W, vec3 N, int index) {
-      vec3 c = uSA[index];
+      vec3 ambient, diffuse;
+      loadMaterialColors(index, ambient, diffuse);
+      vec3 c = ambient;
       for (int j = 0 ; j < ` + NL + ` ; j++) {
          vec3 L = uLG[j];
          vec3 R = 2. * dot(N,L) * N - L;
-         c += .8 * max(0., dot(N, L)) * uSD[index] * uLC[j]
+         c += .8 * max(0., dot(N, L)) * diffuse * uLC[j]
             + pow(max(0., dot(-W,R)), uSS[index].a) * uSS[index].rgb * uLC[j];
       }
       return c;
@@ -291,14 +303,16 @@ function Scene() {
             // Find the surface normal
             vec3 N = T.xyz;
 
-            // Ambient component of lighting
-            vec3 c = uSA[i];
+            // Ambient and diffuse colors of this object.
+            vec3 ambient, diffuse;
+            loadMaterialColors(i, ambient, diffuse);
+            vec3 c = ambient;
 
             // 1. Add diffuse and specular components from every light source
             for (int j = 0 ; j < ` + NL + ` ; j++) {
                vec3 L = uLG[j];
                vec3 R = 2. * dot(N,L) * N - L;
-               vec3 cj = .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
+               vec3 cj = .8 * max(0., dot(N, L)) * diffuse * uLC[j]
                   + pow(max(0., dot(-W,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
 
                // See whether this point is in shadow from this light source.
@@ -353,9 +367,6 @@ function Scene() {
                }
             }
 
-            // XXX: Interactional transparency is not obvious
-            //if (length(vPos.xy - uCursor.xy) < .03)
-            //   color = vec4(0., 0., 0., 1.);
             fragColor = color;
          }
       }
