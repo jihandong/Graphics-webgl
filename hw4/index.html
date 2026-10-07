@@ -5,10 +5,10 @@
 
 // Track the user's cursor
 
-let r = canvas.getBoundingClientRect(), cursor = [0,0,0];    
+let r = canvas.getBoundingClientRect(), cursor = [0,0,0];
 let setCursor = (e, z) => cursor = [ (e.clientX - r.left) / canvas.width * 2 - 1,
-                                     1 - (e.clientY - r.top) / canvas.height * 2,
-                                     z ?? cursor[2] ];
+                                    1 - (e.clientY - r.top) / canvas.height * 2,
+                                    z ?? cursor[2] ];
 canvas.onmousedown = e => setCursor(e, 1);
 canvas.onmousemove = e => setCursor(e,  );
 canvas.onmouseup   = e => setCursor(e, 0);
@@ -34,8 +34,8 @@ let Matrix = function() {
       let co = (c, r) => {
          let s = (i, j) => m[c+i & 3 | (r+j & 3) << 2];
          return (c+r & 1 ? -1 : 1) * ( (s(1,1) * (s(2,2) * s(3,3) - s(3,2) * s(2,3)))
-                                     - (s(2,1) * (s(1,2) * s(3,3) - s(3,2) * s(1,3)))
-                                     + (s(3,1) * (s(1,2) * s(2,3) - s(2,2) * s(1,3))) );
+                                    - (s(2,1) * (s(1,2) * s(3,3) - s(3,2) * s(1,3)))
+                                    + (s(3,1) * (s(1,2) * s(2,3) - s(2,2) * s(1,3))) );
       }
       let d = [], e = 0;
       for (let n = 0 ; n < 16 ; n++) d.push(co(n >> 2, n & 3));
@@ -47,7 +47,7 @@ let Matrix = function() {
    this.scale = (x,y,z)  => { [x,y,z] = xyz(x,y,z); m = mxm(m, [x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]); }
    this.turnX = t        => m = mxm(m, [1,0,0,0, 0,C(t),S(t),0, 0,-S(t),C(t),0, 0,0,0,1]);
    this.turnY = t        => m = mxm(m, [C(t),0,-S(t),0, 0,1,0,0, S(t),0,C(t),0, 0,0,0,1]);
-   this.turnZ = t        => m = mxm(m, [C(t),S(t),0,0, -mS(t),C(t),0,0, 0,0,1,0, 0,0,0,1]);
+   this.turnZ = t        => m = mxm(m, [C(t),S(t),0,0, -S(t),C(t),0,0, 0,0,1,0, 0,0,0,1]);
 }
 
 // Declare number of spheres and number of light sources
@@ -89,19 +89,20 @@ function Scene() {
    // Focal length of the camera
 
    float fl = 3.;
-
    float s = sin(.5), c = cos(.5);
+   mat4 MF = mat4(
+      .8,.6,0,0,
+      -.6,.8,0,0,
+      0,0,1,0,
+      0,0,0,1);
 
-   mat4 MF = mat4(.8,.6,0,0,
-                 -.6,.8,0,0,
-		   0,0,1,0,
-		   0,0,0,1);
+   mat4 MI = mat4(
+      .8,-.6,0,0,
+      .6,.8,0,0,
+      0,0,1,0,
+      0,0,0,1);
 
-   mat4 MI = mat4(.8,-.6,0,0,
-                  .6,.8,0,0,
-		  0,0,1,0,
-		  0,0,0,1);
-
+   // ?
    float rayPlane(vec3 V, vec3 W, vec4 S) {
       return -dot(vec4(V,1.),S) / dot(vec4(W,0.),S);
    }
@@ -109,12 +110,13 @@ function Scene() {
    vec4 T0 = vec4(0.,0.,0.,-1000.);
    vec4 T1 = vec4(0.,0.,0., 1000.);
 
+   // Check enter or emerge out by signal
    void rayFace(vec3 V, vec3 W, vec4 P) {
-       float t = rayPlane(V, W, P);
-       if (dot(W,P.xyz) < 0. && t > T0.w)
-	  T0 = vec4(P.xyz, t);
-       if (dot(W,P.xyz) > 0. && t < T1.w)
-	  T1 = vec4(P.xyz, t);
+      float t = rayPlane(V, W, P);
+      if (dot(W,P.xyz) < 0. && t > T0.w)
+         T0 = vec4(P.xyz, t);
+      if (dot(W,P.xyz) > 0. && t < T1.w)
+         T1 = vec4(P.xyz, t);
    }
 
    vec4 rayCube(vec3 V, vec3 W, mat4 MI) {
@@ -158,89 +160,68 @@ function Scene() {
       fragColor = vec4(0.);
 
       // Define the ray from the eye to this pixel
-
       vec3 V = vec3(0.);
       vec3 W = normalize(vec3(vPos.xy, -fl));
 
       // Find the nearest sphere along the ray
-
       float tMin = 1000.;
       for (int i = 0 ; i < ` + NS + ` ; i++) {
          vec4 T = rayTetrahedron(V, W, uSM[i]);
          if (T.w >= 0. && T.w < tMin) {
-
-	    tMin = T.w;
-
+            tMin = T.w;
             fragColor = vec4(1.);
 
             // Find the point on the sphere surface
+            vec3 P = V + tMin * W;
 
-	    vec3 P = V + tMin * W;
-
-	    // Find the surface normal
-
+            // Find the surface normal
             vec3 N = T.xyz;
 
-	    // Ambient component of lighting
+            // Ambient component of lighting
+            vec3 c = uSA[i];
 
-	    vec3 c = uSA[i];
-
-	    // Add diffuse and specular components from every light source
-
-	    for (int j = 0 ; j < ` + NL + ` ; j++) {
-
-	       vec3 L = uLG[j];
-	       vec3 R = 2. * dot(N,L) * N - L;
-
-	       vec3 cj = .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
-	               + pow(max(0., dot(-W,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+            // Add diffuse and specular components from every light source
+            for (int j = 0 ; j < ` + NL + ` ; j++) {
+               vec3 L = uLG[j];
+               vec3 R = 2. * dot(N,L) * N - L;
+               vec3 cj = .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
+                  + pow(max(0., dot(-W,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
 
                // See whether this point is in shadow from this light source.
-
                vec3 Ws = L;
                vec3 Vs = P + .001 * L;
-
                for (int i = 0 ; i < ` + NS + ` ; i++)
-	          if (rayTetrahedron(Vs, Ws, uSM[i]).w > 0.)
-		     cj = vec3(0.);
-
+                  if (rayTetrahedron(Vs, Ws, uSM[i]).w > 0.)
+                  cj = vec3(0.);
                c += cj;
             }
 
-	    // Add reflection
-
-	    vec3 cr = vec3(0.);
-
-	    vec3 Wr = W - 2. * dot(N,W) * N;
-	    vec3 Vr = P + .001 * Wr;
-
+            // Add reflection
+            vec3 cr = vec3(0.);
+            vec3 Wr = W - 2. * dot(N,W) * N;
+            vec3 Vr = P + .001 * Wr;
             float tMin = 1000.;
             for (int i = 0 ; i < ` + NS + ` ; i++) {
-	       vec4 T = rayTetrahedron(Vr, Wr, uSM[i]);
-	       if (T.w >= 0. && T.w < tMin) {
-	          tMin = T.w;
-
-		  vec3 P = Vr + tMin * Wr;
-		  vec3 N = T.xyz;
-
-		  cr = uSA[i];
-	          for (int j = 0 ; j < ` + NL + ` ; j++) {
-	             vec3 L = uLG[j];
-	             vec3 R = 2. * dot(N,L) * N - L;
-		     cr += .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
-	                + pow(max(0., dot(-Wr,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
-	          }
+               vec4 T = rayTetrahedron(Vr, Wr, uSM[i]);
+               if (T.w >= 0. && T.w < tMin) {
+                  tMin = T.w;
+                  vec3 P = Vr + tMin * Wr;
+                  vec3 N = T.xyz;
+                  cr = uSA[i];
+                  for (int j = 0 ; j < ` + NL + ` ; j++) {
+                     vec3 L = uLG[j];
+                     vec3 R = 2. * dot(N,L) * N - L;
+                     cr += .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
+                     + pow(max(0., dot(-Wr,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+                  }
                }
-	    }
-
-	    c += .25 * cr;
-
-	    if (length(vPos.xy - uCursor.xy) < .03)
-	       c = vec3(0);
+            }
+            c += .25 * cr;
+            if (length(vPos.xy - uCursor.xy) < .03)
+               c = vec3(0);
 
             // Do gamma color correction
-
-	    fragColor = vec4(sqrt(c), 1.);
+            fragColor = vec4(sqrt(c), 1.);
          }
       }
    }`;
@@ -248,32 +229,28 @@ function Scene() {
    let startTime = Date.now() / 1000;
 
    this.update = () => {
-
       // Send current time to fragment shader
-
       let time = Date.now() / 1000 - startTime;
       setUniform('1f', 'uTime', time);
       setUniform('3fv', 'uCursor', cursor);
       console.log(cursor);
 
       // Send spheres data to fragment shader
-
       let SA = [];
       let SD = [];
       let SS = [];
-
       let radius = .5;
       for (let i = 0 ; i < NS ; i++) {
          let theta = 2 * Math.PI * i / NS + time / 10;
          let c = [
-	   .5 + .5 * Math.sin(2 * i),
-	   .5 + .5 * Math.sin(3 * i),
-	   .5 + .5 * Math.sin(4 * i),
-	 ];
+         .5 + .5 * Math.sin(2 * i),
+         .5 + .5 * Math.sin(3 * i),
+         .5 + .5 * Math.sin(4 * i),
+      ];
 
-	 SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
-	 SD.push(c);
-	 SS.push(1,1,1,50);
+         SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
+         SD.push(c);
+         SS.push(1,1,1,50);
       }
 
       setUniform('3fv', 'uSA', SA.flat());
@@ -281,32 +258,28 @@ function Scene() {
       setUniform('4fv', 'uSS', SS.flat());
 
       // Sen light source directions to fragment shader
-
       let LG = [[2,1,1], [0,-1,0]];
 
       // Normalize light source direction vectors
-
       for (let j = 0 ; j < NL ; j++)
          LG[j] = normalize(LG[j]);
       setUniform('3fv', 'uLG', LG.flat());
 
       // Send light source colors to fragment shader
-
       let LC = [[.5,.75,1], [.5,.2,.1]];
       setUniform('3fv', 'uLC', LC.flat());
 
       // Send geometry data to fragment shader
-
       let SM = [];
       let m = new Matrix();
       for (let i = 0 ; i < NS ; i++) {
          m.identity();
-	 m.move(.3 * (i-2), 0, -3);
-	 m.turnX(time + i);
-	 m.turnY(time + i);
-	 m.scale(.2,.14,.1);
-	 m.inverse();
-	 SM.push(m.get());
+         m.move(.3 * (i-2), 0, -3);
+         m.turnX(time + i);
+         m.turnY(time + i);
+         m.scale(.2,.14,.1);
+         m.inverse();
+         SM.push(m.get());
       }
       setUniform('Matrix4fv', 'uSM', false, SM.flat());
    }
