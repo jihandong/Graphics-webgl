@@ -58,7 +58,6 @@ const NS = 5;
 const NL = 2;
 
 function Scene() {
-
    this.vertexShader = `#version 300 es
    in  vec3 aPos;
    out vec3 vPos;
@@ -73,16 +72,16 @@ function Scene() {
    // All uniforms (data values are sent from CPU)
    uniform float uTime;
    uniform vec3 uCursor;
-   //uniform mat4 uMF;
-   //uniform mat4 uMI;
 
-   uniform vec3 uSA[` + NS + `]; // Ambient color per object.
-   uniform vec3 uSD[` + NS + `]; // Diffuse color per object.
-   uniform vec4 uSS[` + NS + `]; // Specular RGB; alpha is shininess.
-   uniform mat4 uSM[` + NS + `]; // Inverse object transform per object.
+   uniform vec3   uSA[` + NS + `]; // Ambient color per object.
+   uniform vec3   uSD[` + NS + `]; // Diffuse color per object.
+   uniform vec4   uSS[` + NS + `]; // Specular RGB; alpha is shininess.
+   uniform mat4   uSM[` + NS + `]; // Inverse object transform per object.
+   uniform int    uST[` + NS + `]; // Shape type per object.
+   uniform float  uSR[` + NS + `]; // Refraction blend amount per object.
 
-   uniform vec3 uLG[` + NL + `]; // Normalized direction per light.
-   uniform vec3 uLC[` + NL + `]; // Color per light.
+   uniform vec3   uLG[` + NL + `]; // Normalized direction per light.
+   uniform vec3   uLC[` + NL + `]; // Color per light.
 
    in  vec3 vPos;
    out vec4 fragColor;
@@ -90,7 +89,7 @@ function Scene() {
    const int SHAPE_SPHERE = ` + SHAPE_SPHERE + `;
    const int SHAPE_CYLINDER = ` + SHAPE_CYLINDER + `;
    const int SHAPE_CONE = ` + SHAPE_CONE + `;
-   const int SHAPE_NB = ` + SHAPE_NB + `;
+   const float IOR = 1.5; // Object index of refraction; air is 1.
 
    float fl = 3.; // Focal length of the camera
    vec4 T0 = vec4(0.,0.,0.,-1000.); // max t of entering rays
@@ -213,7 +212,7 @@ function Scene() {
          0.,1.,0.,0.,
          0.,0.,0.,0.,
          0.,0.,0.,-1.
-      ), vec2(-1.e20, 1.e20)); // z-axis
+      ),vec2(-1.e20, 1.e20)); // z-axis
       rayFace(V, W, vec4(0., 0., -1., -1.) * MI);
       rayFace(V, W, vec4(0., 0., 1., -1.) * MI);
       return T0.w < T1.w ? vec4(normalize(T0.xyz), T0.w) : vec4(0., 0., 0., -1.);
@@ -228,9 +227,9 @@ function Scene() {
          0.,1.,0.,0.,
          0.,0.,-1.,0.,
          0.,0.,0.,0.
-      ), vec2(0., 1.));
+      ), vec2(0., 1.)); // z-axis
 
-      // The base plane contributes only where it lies inside the unit disk.
+      // The base plane contributes only where it lies inside.
       vec3 O = (MI * vec4(V, 1.)).xyz;
       vec3 D = (MI * vec4(W, 0.)).xyz;
       float tBase = rayPlaneT(O, D, vec4(0., 0., 1., -1.));
@@ -242,13 +241,33 @@ function Scene() {
    }
 
    vec4 rayShape(vec3 V, vec3 W, mat4 MI, int index) {
-      switch (index % SHAPE_NB) {
+      switch (uST[index]) {
          case SHAPE_SPHERE: return raySphere(V, W, MI);
          case SHAPE_CYLINDER: return rayCylinder(V, W, MI);
          case SHAPE_CONE: return rayCone(V, W, MI);
          default: break;
       }
       return vec4(0., 0., 0., -1.); // ERROR:Should not be here
+   }
+
+   vec3 phongShading(vec3 W, vec3 N, int index) {
+      vec3 c = uSA[index];
+      for (int j = 0 ; j < ` + NL + ` ; j++) {
+         vec3 L = uLG[j];
+         vec3 R = 2. * dot(N,L) * N - L;
+         c += .8 * max(0., dot(N, L)) * uSD[index] * uLC[j]
+            + pow(max(0., dot(-W,R)), uSS[index].a) * uSS[index].rgb * uLC[j];
+      }
+      return c;
+   }
+
+   // Snell's law: scale the component tangent to N by 1 / ior.
+   vec3 refractRay(vec3 W, vec3 N, float ior) {
+      vec3 Ws = (W - dot(W,N) * N) / ior;
+      float cos2 = 1. - dot(Ws,Ws);
+      if (cos2 < 0.) // Total internal reflection.
+         return vec3(0.);
+      return Ws - sqrt(cos2) * N;
    }
 
    void main() {
@@ -275,7 +294,7 @@ function Scene() {
             // Ambient component of lighting
             vec3 c = uSA[i];
 
-            // Add diffuse and specular components from every light source
+            // 1. Add diffuse and specular components from every light source
             for (int j = 0 ; j < ` + NL + ` ; j++) {
                vec3 L = uLG[j];
                vec3 R = 2. * dot(N,L) * N - L;
@@ -291,7 +310,7 @@ function Scene() {
                c += cj;
             }
 
-            // Add reflection
+            // 2. Add reflection
             vec3 cr = vec3(0.);
             vec3 Wr = W - 2. * dot(N,W) * N;
             vec3 Vr = P + .001 * Wr;
@@ -300,23 +319,44 @@ function Scene() {
                vec4 T = rayShape(Vr, Wr, uSM[i], i);
                if (T.w >= 0. && T.w < tMin) {
                   tMin = T.w;
-                  vec3 P = Vr + tMin * Wr;
-                  vec3 N = T.xyz;
-                  cr = uSA[i];
-                  for (int j = 0 ; j < ` + NL + ` ; j++) {
-                     vec3 L = uLG[j];
-                     vec3 R = 2. * dot(N,L) * N - L;
-                     cr += .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
-                     + pow(max(0., dot(-Wr,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
-                  }
+                  cr = phongShading(Wr, T.xyz, i);
                }
             }
             c += .25 * cr;
-            if (length(vPos.xy - uCursor.xy) < .03)
-               c = vec3(0);
 
-            // Do gamma color correction
-            fragColor = vec4(sqrt(c), 1.);
+            // 3. Refract into this object, then use its exit crossing T1.
+            vec4 color = vec4(sqrt(c), 1.);
+            if (uSR[i] > 0.) {
+               vec3 Wi = refractRay(W, N, IOR); // ray inside
+               vec3 Vi = P + .001 * Wi; // start point of ray inside
+               rayShape(Vi, Wi, uSM[i], i);
+               vec3 Pe = Vi + T1.w * Wi; // end point of ray inside
+               vec3 Ne = normalize(T1.xyz); // normal on end surface
+
+               // 4. Refract from the object back into air.
+               vec3 We = refractRay(Wi, -Ne, 1. / IOR); // ray outside
+               if (dot(We,We) > 0.) {
+                  // 5. Find and shade the nearest object seen through it.
+                  vec4 ct = vec4(0.); // No hit: transparent background.
+                  vec3 Ve = Pe + .001 * We;
+                  float tNearest = 1000.;
+                  for (int j = 0 ; j < ` + NS + ` ; j++) {
+                     vec4 T = rayShape(Ve, We, uSM[j], j);
+                     if (T.w > .001 && T.w < tNearest) {
+                        tNearest = T.w;
+                        ct = vec4(phongShading(We, T.xyz, j), 1.);
+                     }
+                  }
+
+                  // 6. Blend the front surface with the transmitted view.
+                  color = (1. - uSR[i]) * color + uSR[i] * ct;
+               }
+            }
+
+            // XXX: Interactional transparency is not obvious
+            //if (length(vPos.xy - uCursor.xy) < .03)
+            //   color = vec4(0., 0., 0., 1.);
+            fragColor = color;
          }
       }
    }`;
@@ -334,6 +374,7 @@ function Scene() {
       let SA = [];
       let SD = [];
       let SS = [];
+      let ST = [];
 
       for (let i = 0 ; i < NS ; i++) {
          let c = [
@@ -341,15 +382,16 @@ function Scene() {
             .5 + .5 * Math.sin(3 * i),
             .5 + .5 * Math.sin(4 * i),
          ];
-
          SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
          SD.push(c);
          SS.push(1,1,1,50);
+         ST.push(i % SHAPE_NB);
       }
 
       setUniform('3fv', 'uSA', SA.flat());
       setUniform('3fv', 'uSD', SD.flat());
       setUniform('4fv', 'uSS', SS.flat());
+      setUniform('1iv', 'uST', ST);
 
       // Sen light source directions to fragment shader
       let LG = [[2,1,1], [0,-1,0]];
@@ -366,14 +408,20 @@ function Scene() {
       // Send geometry data to fragment shader
       let radius = .5;
       let speed = .4;
+      let refractionR = radius * 1.25;
+      let maxTrans = .98;
       let SM = [];
+      let SR = [];
       let m = new Matrix();
       for (let i = 0 ; i < NS ; i++) {
          let theta = 2 * Math.PI * i / NS + time * speed;
+         let x = radius * Math.sin(2 * theta);
+         let y = radius * Math.cos(theta);
+         let z = -2.5 + .3 * Math.sin(theta);
+         let distance = Math.hypot(x, y);
+         SR.push(maxTrans * Math.max(0, 1 - distance / refractionR));
          m.identity();
-         m.move(radius * Math.sin(2 * theta),
-                radius * Math.cos(theta),
-                -2.5 + .3 * Math.sin(theta));
+         m.move(x, y, z);
          m.turnX(time + i);
          m.turnY(time + i);
          switch (i % SHAPE_NB) {
@@ -385,7 +433,7 @@ function Scene() {
                break;
             case SHAPE_CONE:
                m.scale(.1,.1,.3);
-               m.move(0,0,-.5); // Rorate arround z=0 is ugly.
+               m.move(0,0,-.5); // Rorate arround z=0 is too ugly.
                break;
             default:
                break;
@@ -394,6 +442,7 @@ function Scene() {
          SM.push(m.get());
       }
       setUniform('Matrix4fv', 'uSM', false, SM.flat());
+      setUniform('1fv', 'uSR', SR);
    }
 }
 
