@@ -49,8 +49,11 @@ let Matrix = function() {
    this.turnZ = t        => m = mxm(m, [C(t),S(t),0,0, -S(t),C(t),0,0, 0,0,1,0, 0,0,0,1]);
 }
 
-// Declare number of spheres and number of light sources
-
+// Declare number of objects and number of light sources
+const SHAPE_SPHERE = 0;
+const SHAPE_CYLINDER = 1;
+const SHAPE_CONE = 2;
+const SHAPE_NB = 3;
 const NS = 5;
 const NL = 2;
 
@@ -76,7 +79,7 @@ function Scene() {
    uniform vec3 uSA[` + NS + `]; // Ambient color per object.
    uniform vec3 uSD[` + NS + `]; // Diffuse color per object.
    uniform vec4 uSS[` + NS + `]; // Specular RGB; alpha is shininess.
-   uniform mat4 uSM[` + NS + `]; // Inverse object transform for face planes.
+   uniform mat4 uSM[` + NS + `]; // Inverse object transform per object.
 
    uniform vec3 uLG[` + NL + `]; // Normalized direction per light.
    uniform vec3 uLC[` + NL + `]; // Color per light.
@@ -84,23 +87,32 @@ function Scene() {
    in  vec3 vPos;
    out vec4 fragColor;
 
-   // Focal length of the camera
-   float fl = 3.;
+   const int SHAPE_SPHERE = ` + SHAPE_SPHERE + `;
+   const int SHAPE_CYLINDER = ` + SHAPE_CYLINDER + `;
+   const int SHAPE_CONE = ` + SHAPE_CONE + `;
+   const int SHAPE_NB = ` + SHAPE_NB + `;
 
-   float rayPlane(vec3 V, vec3 W, vec4 S) {
+   float fl = 3.; // Focal length of the camera
+   vec4 T0 = vec4(0.,0.,0.,-1000.); // max t of entering rays
+   vec4 T1 = vec4(0.,0.,0., 1000.); // min t of emerging out rays
+
+   // Calculate t
+   float rayPlaneT(vec3 V, vec3 W, vec4 S) {
       return -dot(vec4(V,1.),S) / dot(vec4(W,0.),S);
    }
 
-   vec4 T0 = vec4(0.,0.,0.,-1000.);
-   vec4 T1 = vec4(0.,0.,0., 1000.);
+   // Record crossings for surfaces whose interior is on the negative side.
+   void raySurface(vec3 W, float t, vec3 N) {
+      if (dot(W,N) < 0. && t > T0.w)
+         T0 = vec4(N, t);
+      if (dot(W,N) > 0. && t < T1.w)
+         T1 = vec4(N, t);
+   }
 
-   // Check enter or emerge out by signal
+   // Intersect the ray with one halfspace boundary.
    void rayFace(vec3 V, vec3 W, vec4 P) {
-      float t = rayPlane(V, W, P);
-      if (dot(W,P.xyz) < 0. && t > T0.w)
-         T0 = vec4(P.xyz, t);
-      if (dot(W,P.xyz) > 0. && t < T1.w)
-         T1 = vec4(P.xyz, t);
+      float t = rayPlaneT(V, W, P);
+      raySurface(W, t, P.xyz);
    }
 
    vec4 rayCube(vec3 V, vec3 W, mat4 MI) {
@@ -112,16 +124,6 @@ function Scene() {
       rayFace(V, W, vec4(0, 1,0,-1) * MI);
       rayFace(V, W, vec4(0,0,-1,-1) * MI);
       rayFace(V, W, vec4(0,0, 1,-1) * MI);
-      return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
-   }
-
-   vec4 rayTetrahedron(vec3 V, vec3 W, mat4 MI) {
-      T0.w = -1000.;
-      T1.w =  1000.;
-      rayFace(V, W, vec4( 1, 1, 1,-1) * MI);
-      rayFace(V, W, vec4( 1,-1,-1,-1) * MI);
-      rayFace(V, W, vec4(-1, 1,-1,-1) * MI);
-      rayFace(V, W, vec4(-1,-1, 1,-1) * MI);
       return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
    }
 
@@ -139,6 +141,116 @@ function Scene() {
       return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
    }
 
+   // Q describes F(P) = X^T Q X, where X = vec4(P, 1.): the surface is F = 0,
+   // and the interior is F <= 0. For the ray X(t) = O + t D, solve
+   // A t^2 + B t + C = 0, where A = D^T Q D,
+   // B = O^T Q D + D^T Q O, and C = O^T Q O.
+   // The local surface normal is the xyz part of (Q + Q^T) X.
+   // zRange keeps only surface crossings in the given local z interval.
+   void rayQuadric(vec3 V, vec3 W, mat4 MI, mat4 Q, vec2 zRange) {
+      vec4 O = MI * vec4(V, 1.);
+      vec4 D = MI * vec4(W, 0.);
+      float A = dot(D, Q * D);
+      float B = dot(O, Q * D) + dot(D, Q * O);
+      float C = dot(O, Q * O);
+      float delta = B * B - 4. * A * C;
+      mat4 gradient = Q + transpose(Q);
+      // A near zero gives the linear or constant ray/quadric case.
+      if (abs(A) < 1.e-6) {
+         if (B == 0.) {
+            if (C > 0.) {
+               // An outside ray parallel to this quadric cannot enter its interval.
+               T0.w = 1.;
+               T1.w = 0.;
+            }
+         } else {
+            float t = -C / B;
+            vec4 P = O + t * D;
+            if (P.z >= zRange.x && P.z <= zRange.y) {
+               vec3 N = (transpose(MI) * vec4((gradient * P).xyz, 0.)).xyz;
+               raySurface(W, t, N);
+            }
+         }
+      } else if (delta >= 0.) {
+         float root = sqrt(delta);
+         float t0 = (-B - root) / (2. * A);
+         float t1 = (-B + root) / (2. * A);
+         vec4 P0 = O + t0 * D;
+         vec4 P1 = O + t1 * D;
+         if (P0.z >= zRange.x && P0.z <= zRange.y) {
+            vec3 N0 = (transpose(MI) * vec4((gradient * P0).xyz, 0.)).xyz;
+            raySurface(W, t0, N0);
+         }
+         if (P1.z >= zRange.x && P1.z <= zRange.y) {
+            vec3 N1 = (transpose(MI) * vec4((gradient * P1).xyz, 0.)).xyz;
+            raySurface(W, t1, N1);
+         }
+      } else if (C > 0.) {
+         T0.w = 1.;
+         T1.w = 0.;
+      }
+   }
+
+   // Intersect a ray with a unit sphere.
+   vec4 raySphere(vec3 V, vec3 W, mat4 MI) {
+      T0.w = -1000.;
+      T1.w =  1000.;
+      rayQuadric(V, W, MI, mat4(
+         1.,0.,0.,0.,
+         0.,1.,0.,0.,
+         0.,0.,1.,0.,
+         0.,0.,0.,-1.
+      ), vec2(-1.e20, 1.e20));
+      return T0.w < T1.w ? vec4(normalize(T0.xyz), T0.w) : vec4(0., 0., 0., -1.);
+   }
+
+   // Intersect a ray with a capped unit cylinder.
+   vec4 rayCylinder(vec3 V, vec3 W, mat4 MI) {
+      T0.w = -1000.;
+      T1.w =  1000.;
+      rayQuadric(V, W, MI, mat4(
+         1.,0.,0.,0.,
+         0.,1.,0.,0.,
+         0.,0.,0.,0.,
+         0.,0.,0.,-1.
+      ), vec2(-1.e20, 1.e20)); // z-axis
+      rayFace(V, W, vec4(0., 0., -1., -1.) * MI);
+      rayFace(V, W, vec4(0., 0., 1., -1.) * MI);
+      return T0.w < T1.w ? vec4(normalize(T0.xyz), T0.w) : vec4(0., 0., 0., -1.);
+   }
+
+   // Intersect a ray with a unit cone along +z: apex z=0, base z=1.
+   vec4 rayCone(vec3 V, vec3 W, mat4 MI) {
+      T0.w = -1000.;
+      T1.w =  1000.;
+      rayQuadric(V, W, MI, mat4(
+         1.,0.,0.,0.,
+         0.,1.,0.,0.,
+         0.,0.,-1.,0.,
+         0.,0.,0.,0.
+      ), vec2(0., 1.));
+
+      // The base plane contributes only where it lies inside the unit disk.
+      vec3 O = (MI * vec4(V, 1.)).xyz;
+      vec3 D = (MI * vec4(W, 0.)).xyz;
+      float tBase = rayPlaneT(O, D, vec4(0., 0., 1., -1.));
+      vec2 PBase = O.xy + tBase * D.xy;
+      if (dot(PBase, PBase) <= 1.)
+         rayFace(V, W, vec4(0., 0., 1., -1.) * MI);
+
+      return T0.w < T1.w ? vec4(normalize(T0.xyz), T0.w) : vec4(0., 0., 0., -1.);
+   }
+
+   vec4 rayShape(vec3 V, vec3 W, mat4 MI, int index) {
+      switch (index % SHAPE_NB) {
+         case SHAPE_SPHERE: return raySphere(V, W, MI);
+         case SHAPE_CYLINDER: return rayCylinder(V, W, MI);
+         case SHAPE_CONE: return rayCone(V, W, MI);
+         default: break;
+      }
+      return vec4(0., 0., 0., -1.); // ERROR:Should not be here
+   }
+
    void main() {
       fragColor = vec4(0.);
 
@@ -146,15 +258,15 @@ function Scene() {
       vec3 V = vec3(0.);
       vec3 W = normalize(vec3(vPos.xy, -fl));
 
-      // Find the nearest sphere along the ray
+      // Find the nearest object along the ray
       float tMin = 1000.;
       for (int i = 0 ; i < ` + NS + ` ; i++) {
-         vec4 T = rayTetrahedron(V, W, uSM[i]);
+         vec4 T = rayShape(V, W, uSM[i], i);
          if (T.w >= 0. && T.w < tMin) {
             tMin = T.w;
             fragColor = vec4(1.);
 
-            // Find the point on the sphere surface
+            // Find the point on the object surface
             vec3 P = V + tMin * W;
 
             // Find the surface normal
@@ -174,7 +286,7 @@ function Scene() {
                vec3 Ws = L;
                vec3 Vs = P + .001 * L;
                for (int i = 0 ; i < ` + NS + ` ; i++)
-                  if (rayTetrahedron(Vs, Ws, uSM[i]).w > 0.)
+                  if (rayShape(Vs, Ws, uSM[i], i).w > 0.)
                   cj = vec3(0.);
                c += cj;
             }
@@ -185,7 +297,7 @@ function Scene() {
             vec3 Vr = P + .001 * Wr;
             float tMin = 1000.;
             for (int i = 0 ; i < ` + NS + ` ; i++) {
-               vec4 T = rayTetrahedron(Vr, Wr, uSM[i]);
+               vec4 T = rayShape(Vr, Wr, uSM[i], i);
                if (T.w >= 0. && T.w < tMin) {
                   tMin = T.w;
                   vec3 P = Vr + tMin * Wr;
@@ -218,19 +330,17 @@ function Scene() {
       setUniform('3fv', 'uCursor', cursor);
       console.log(cursor);
 
-      // Send spheres data to fragment shader
+      // Send object material data to fragment shader
       let SA = [];
       let SD = [];
       let SS = [];
 
-      let radius = .5;
       for (let i = 0 ; i < NS ; i++) {
-         let theta = 2 * Math.PI * i / NS + time / 10;
          let c = [
-         .5 + .5 * Math.sin(2 * i),
-         .5 + .5 * Math.sin(3 * i),
-         .5 + .5 * Math.sin(4 * i),
-      ];
+            .5 + .5 * Math.sin(2 * i),
+            .5 + .5 * Math.sin(3 * i),
+            .5 + .5 * Math.sin(4 * i),
+         ];
 
          SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
          SD.push(c);
@@ -254,14 +364,32 @@ function Scene() {
       setUniform('3fv', 'uLC', LC.flat());
 
       // Send geometry data to fragment shader
+      let radius = .5;
+      let speed = .4;
       let SM = [];
       let m = new Matrix();
       for (let i = 0 ; i < NS ; i++) {
+         let theta = 2 * Math.PI * i / NS + time * speed;
          m.identity();
-         m.move(.3 * (i-2), 0, -3);
+         m.move(radius * Math.sin(2 * theta),
+                radius * Math.cos(theta),
+                -2.5 + .3 * Math.sin(theta));
          m.turnX(time + i);
          m.turnY(time + i);
-         m.scale(.2,.14,.1);
+         switch (i % SHAPE_NB) {
+            case SHAPE_SPHERE:
+               m.scale(.1,.12,.16);
+               break;
+            case SHAPE_CYLINDER:
+               m.scale(.1,.12,.16);
+               break;
+            case SHAPE_CONE:
+               m.scale(.1,.1,.3);
+               m.move(0,0,-.5); // Rorate arround z=0 is ugly.
+               break;
+            default:
+               break;
+         }
          m.inverse();
          SM.push(m.get());
       }
