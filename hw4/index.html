@@ -56,6 +56,7 @@ const SHAPE_CONE = 2;
 const SHAPE_NB = 3;
 const NS = 5;
 const NL = 2;
+const AMBIENT_F = .2;
 
 function Scene() {
    this.vertexShader = `#version 300 es
@@ -255,7 +256,7 @@ function Scene() {
       ambient = uSA[index];
       diffuse = uSD[index];
       if (rayShape(vec3(0.), normalize(vec3(uCursor.xy, -fl)), uSM[index], index).w > 0.) {
-         ambient = vec3(.2) - ambient;
+         ambient = vec3(` + AMBIENT_F + `) - ambient;
          diffuse = vec3(1.) - diffuse;
       }
    }
@@ -393,7 +394,7 @@ function Scene() {
             .5 + .5 * Math.sin(3 * i),
             .5 + .5 * Math.sin(4 * i),
          ];
-         SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
+         SA.push([AMBIENT_F * c[0], AMBIENT_F * c[1], AMBIENT_F * c[2]]);
          SD.push(c);
          SS.push(1,1,1,50);
          ST.push(i % SHAPE_NB);
