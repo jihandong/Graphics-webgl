@@ -141,13 +141,9 @@ function Scene() {
       return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
    }
 
-   // Q describes F(P) = X^T Q X, where X = vec4(P, 1.): the surface is F = 0,
-   // and the interior is F <= 0. For the ray X(t) = O + t D, solve
-   // A t^2 + B t + C = 0, where A = D^T Q D,
-   // B = O^T Q D + D^T Q O, and C = O^T Q O.
-   // The local surface normal is the xyz part of (Q + Q^T) X.
-   // zRange keeps only surface crossings in the given local z interval.
    void rayQuadric(vec3 V, vec3 W, mat4 MI, mat4 Q, vec2 zRange) {
+      // zRange keeps only surface crossings in the given local z interval.
+      // useful for sth like cone.
       vec4 O = MI * vec4(V, 1.);
       vec4 D = MI * vec4(W, 0.);
       float A = dot(D, Q * D);
@@ -191,6 +187,10 @@ function Scene() {
       }
    }
 
+   void rayQuadric(vec3 V, vec3 W, mat4 MI, mat4 Q) {
+      rayQuadric(V, W, MI, Q, vec2(-1.e20, 1.e20));
+   }
+
    // Intersect a ray with a unit sphere.
    vec4 raySphere(vec3 V, vec3 W, mat4 MI) {
       T0.w = -1000.;
@@ -200,7 +200,7 @@ function Scene() {
          0.,1.,0.,0.,
          0.,0.,1.,0.,
          0.,0.,0.,-1.
-      ), vec2(-1.e20, 1.e20));
+      ));
       return T0.w < T1.w ? vec4(normalize(T0.xyz), T0.w) : vec4(0., 0., 0., -1.);
    }
 
@@ -213,7 +213,7 @@ function Scene() {
          0.,1.,0.,0.,
          0.,0.,0.,0.,
          0.,0.,0.,-1.
-      ),vec2(-1.e20, 1.e20)); // z-axis
+      )); // z-axis
       rayFace(V, W, vec4(0., 0., -1., -1.) * MI);
       rayFace(V, W, vec4(0., 0., 1., -1.) * MI);
       return T0.w < T1.w ? vec4(normalize(T0.xyz), T0.w) : vec4(0., 0., 0., -1.);
