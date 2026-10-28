@@ -5,11 +5,8 @@
 <script>
 
 function Scene() {
-   /*
-      BELOW IS AN EXAMPLE OF HOW A PHONG-SHADED MATERIAL MIGHT BE DESCRIBED.
-
+   /* BELOW IS AN EXAMPLE OF HOW A PHONG-SHADED MATERIAL MIGHT BE DESCRIBED.
       ********** TO DO FOR HOMEWORK: **********
-
       INCORPORATE THIS KIND OF MATERIAL INFORMATION INTO YOUR FRAGMENT
       SHADER SO THAT YOU CAN RENDER DIFFERENT MATERIALS. SEE HOW MANY
       DIFFERENT MATERIALS (EG: TYPES OF METAL, PLASTIC) YOU CAN CREATE.
@@ -20,6 +17,11 @@ function Scene() {
       diffuse: [.3, .2, .0],
       specular: [.6, .4, 0, 20],
    };
+   let silver = {
+      ambient: [.18, .18, .2],
+      diffuse: [.5, .5, .55],
+      specular: [.8, .8, .9, 40],
+   };
 
    this.vertexSize = 8;
    this.vertexAttributes = {
@@ -28,27 +30,17 @@ function Scene() {
       aUV:  { size: 2, position: 6 },
    };
 
-   /*
-      ********** TO DO FOR HOMEWORK: **********
-
+   /* ********** TO DO FOR HOMEWORK: **********
       DEFINE A SPHERE TYPE BY IMPLEMENTING A createSphere() FUNCTION.
       AS WE DISCUSSED IN CLASS, YOU CAN DO THIS IN ONE OF TWO WAYS:
-
       (1) LOOP OVER u AND v TO DEFINE LONGITUDE AND LONGITUDE FOR A GLOBE:
-
          theta = 2 * PI * u   , where 0 <= u <= 1
          phi   = PI * v - PI/2, where 0 <= v <= 1
-
          ANY POINT [x,y,z] ON THE SPHERE CAN THEN BE DEFINED AS:
-
             [ cos(theta) * cos(phi) , sin(theta) * cos(phi) , sin(phi ]
-
       (2) USE THE INFLATED CUBE METHOD:
-
           (2a) DIVIDE EACH FACE OF THE UNIT CUBE INTO A GRID OF SUMALL SQUARES.
-
           (2b) NORMALIZE ALL VERTICES (THAT IS, SET THEM TO UNIT LENGTH).
-
       IN BOTH OF THE ABOVE CASES, THE SURFACE NORMAL IS THE SAME AS THE POINT,
       BECAUSE THIS IS A UNIT SPHERE.
    */
@@ -128,15 +120,23 @@ function Scene() {
       -1, 1,-1, 0,0,-1, 0,1,   1,-1,-1, 0,0,-1, 1,0,   1, 1,-1, 0,0,-1, 1,1,
    ];
 
+   let cube = createCube();
+   let cubeFaceSize = 6 * this.vertexSize;
    this.shapes = [
       {
          material: gold,
-         vertices: createCube(),
+         vertices: cube.slice(0, cubeFaceSize),
       },
       {
+         material: silver,
+         vertices: cube.slice(cubeFaceSize),
+      },
+      {
+         material: silver,
          vertices: createCylinder(8),
       },
       {
+         material: silver,
          vertices: createSphere(32),
       },
    ];
@@ -164,13 +164,20 @@ function Scene() {
    in  vec3 vPos, vNor;
    in  vec2 vUV;
    out vec4 fragColor;
+   uniform vec3 uAmbient;
+   uinform vec3 uDiffuse;
+   uniform vec4 uSpecular;
 
    void main() {
       vec3 nor = normalize(vNor);
-      float a = .5 * dot(nor, vec3(-.7));
-      float d = .5 + max(0.,a) + max(0.,-a);
-      // d *= .5 + .5 * noise(10. * vec3(vUV, .5));
-      fragColor = vec4(d, d, d, 1.);
+      vec3 light = normalize(vec3(.5, .7, 1.));
+      vec3 view = normalize(vec3(0., 0., 1.) - vPos);
+      float diffuse = max(dot(nor, light), 0.);
+      float highlight = diffuse > 0.
+         ? pow(max(dot(reflect(-light, nor), view), 0.), uSpecular.w)
+         : 0.;
+      vec3 color = uAmbient + uDiffuse * diffuse + uSpecular.rgb * highlight;
+      fragColor = vec4(color, 1.);
    }`;
 
    let m = new Matrix();
@@ -178,19 +185,14 @@ function Scene() {
    this.update = () => {
       let time = Date.now() / 1000 - startTime;
 
-      /*
-         WHAT YOU REALLY WANT IS TO BE ABLE TO ANIMATE
-         EACH SHAPE INDEPENDENTLY.
-
+      /* WHAT YOU REALLY WANT IS TO BE ABLE TO ANIMATE EACH SHAPE INDEPENDENTLY.
          ********** TO DO FOR HOMEWORK: **********
-
          GIVE EACH SHAPE ITS OWN matrix PROPERTY. THEN IN
          FILE webgl2.js, MODIFY setInterval() SO THAT IT
          CALLS setUniform() TO SET THE VALUES OF uMF AND
          uMI FOR EACH SHAPE BEFORE IT CALLS drawArrays()
          FOR THAT SHAPE.
       */
-
       m.identity();
       m.perspective(10);
       m.turnX(time);

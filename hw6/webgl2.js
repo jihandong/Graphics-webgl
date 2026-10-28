@@ -48,8 +48,12 @@ function gl_start(canvas, scene) {
          if (scene.update)
             scene.update();
          for (let n = 0 ; n < scene.shapes.length ; n++) {
-            gl.bufferData(gl.ARRAY_BUFFER, scene.shapes[n].mesh, gl.STATIC_DRAW);
-            gl.drawArrays(gl.TRIANGLES, 0, scene.shapes[n].mesh.length / scene.vertexSize);
+            let shape = scene.shapes[n];
+            setUniform('3fv', 'uAmbient', shape.material.ambient);
+            setUniform('3fv', 'uDiffuse', shape.material.diffuse);
+            setUniform('4fv', 'uSpecular', shape.material.specular);
+            gl.bufferData(gl.ARRAY_BUFFER, shape.mesh, gl.STATIC_DRAW);
+            gl.drawArrays(gl.TRIANGLES, 0, shape.mesh.length / scene.vertexSize);
          }
       }, 30);
    }, 100);
