@@ -52,6 +52,36 @@ function Scene() {
       IN BOTH OF THE ABOVE CASES, THE SURFACE NORMAL IS THE SAME AS THE POINT,
       BECAUSE THIS IS A UNIT SPHERE.
    */
+   let createSphere = n => {
+      let vertices = [];
+      let point = (u, v) => {
+         let theta = 2 * Math.PI * u;
+         let phi = Math.PI * v - Math.PI / 2;
+         let x = Math.cos(theta) * Math.cos(phi);
+         let y = Math.sin(theta) * Math.cos(phi);
+         let z = Math.sin(phi);
+         return [x, y, z, x, y, z, u, v];
+      };
+
+      for (let i = 0; i < n; i++) {
+         let u0 = i / n;
+         let u1 = (i + 1) / n;
+         for (let j = 0; j < n; j++) {
+            let v0 = j / n;
+            let v1 = (j + 1) / n;
+            let p00 = point(u0, v0);
+            let p10 = point(u1, v0);
+            let p01 = point(u0, v1);
+            let p11 = point(u1, v1);
+
+            vertices.push(
+               ...p00, ...p10, ...p11,
+               ...p00, ...p11, ...p01,
+            );
+         }
+      }
+      return vertices;
+   };
 
    let createCylinder = n => {
       let vertices = [];
@@ -105,6 +135,9 @@ function Scene() {
       },
       {
          vertices: createCylinder(8),
+      },
+      {
+         vertices: createSphere(32),
       },
    ];
 
