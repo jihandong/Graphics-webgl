@@ -21,8 +21,6 @@ function gl_start(canvas, scene) {
          console.log('Could not link the shader program!');
       gl.useProgram(gl.program);
 
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -32,28 +30,45 @@ function gl_start(canvas, scene) {
 
       let setVertexAttribute = (name, size, position) => {
          let location = gl.getAttribLocation(gl.program, name);
+         if (location < 0)
+            return;
          gl.enableVertexAttribArray(location);
          gl.vertexAttribPointer(location, size, gl.FLOAT, false, scene.vertexSize * bpe, position * bpe);
       }
 
-      for (let name in scene.vertexAttributes) {
-         let attribute = scene.vertexAttributes[name];
-         setVertexAttribute(name, attribute.size, attribute.position);
+      let meshes = new Map();
+      for (let shape of scene.shapes) {
+         if (!meshes.has(shape.vertices)) {
+            let vao = gl.createVertexArray();
+            gl.bindVertexArray(vao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(shape.vertices), gl.STATIC_DRAW);
+            for (let name in scene.vertexAttributes) {
+               let attribute = scene.vertexAttributes[name];
+               setVertexAttribute(name, attribute.size, attribute.position);
+            }
+            meshes.set(shape.vertices, { vao, count: shape.vertices.length / scene.vertexSize });
+         }
+         shape.mesh = meshes.get(shape.vertices);
       }
-
-      for (let n = 0 ; n < scene.shapes.length ; n++)
-         scene.shapes[n].mesh = new Float32Array(scene.shapes[n].vertices);
 
       setInterval(function() {
          if (scene.update)
             scene.update();
+         if (scene.background)
+            gl.clearColor(...scene.background);
+         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
          for (let n = 0 ; n < scene.shapes.length ; n++) {
             let shape = scene.shapes[n];
+            if (shape.piece && !shape.piece.alive)
+               continue;
+            setUniform('Matrix4fv', 'uMF', false, shape.matrix);
+            setUniform('Matrix4fv', 'uMI', false, shape.inverseMatrix);
             setUniform('3fv', 'uAmbient', shape.material.ambient);
             setUniform('3fv', 'uDiffuse', shape.material.diffuse);
             setUniform('4fv', 'uSpecular', shape.material.specular);
-            gl.bufferData(gl.ARRAY_BUFFER, shape.mesh, gl.STATIC_DRAW);
-            gl.drawArrays(gl.TRIANGLES, 0, shape.mesh.length / scene.vertexSize);
+            gl.bindVertexArray(shape.mesh.vao);
+            gl.drawArrays(gl.TRIANGLES, 0, shape.mesh.count);
          }
       }, 30);
    }, 100);
