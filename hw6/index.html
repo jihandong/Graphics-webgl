@@ -124,6 +124,7 @@ function Scene() {
 
    let cube = createCube();
    let sphere = createSphere(16);
+   let cylinder = createCylinder(16);
    this.shapes = [];
    this.board = Array.from({ length: 8 }, () => Array(8).fill(null));
 
@@ -153,35 +154,31 @@ function Scene() {
          alive: true,
       };
       this.board[row][col] = piece;
-      let box = (dx,dy,z,sx,sy,sz,angle=0) =>
-         add(cube, color, dx,dy,z, sx,sy,sz,angle,piece);
-      let ball = (dx,dy,z,r) =>
-         add(sphere, color, dx,dy,z, r,r,r,0,piece);
 
       switch (type) {
          case PieceType.PAWN:
-            box(0,0,.105, .105,.105,.105);
+            add(cylinder,color,0,0,.105, .105,.105,.105,0,piece);
             break;
          case PieceType.ROOK:
-            box(0,0,.18, .18,.18,.18);
+            add(cube,color,0,0,.18, .18,.18,.18,0,piece);
             break;
          case PieceType.KNIGHT:
             let size = .18;
-            box(0,0,size/2, size,size,size/2);
-            box(-size/2,0,size*1.5, size/2,size,size/2);
-            box(size/2,size/2,size*1.5, size/2,size/2,size/2);
+            add(cube,color,0,0,size/2, size,size,size/2,0,piece);
+            add(cube,color,-size/2,0,size*1.5, size/2,size,size/2,0,piece);
+            add(cube,color,size/2,size/2,size*1.5, size/2,size/2,size/2,0,piece);
             break;
          case PieceType.BISHOP:
-            box(0,0,.18, .18,.055,.18, Math.PI/4);
-            box(0,0,.18, .18,.055,.18,-Math.PI/4);
+            add(cube,color,0,0,.18, .18,.055,.18, Math.PI/4,piece);
+            add(cube,color,0,0,.18, .18,.055,.18,-Math.PI/4,piece);
             break;
          case PieceType.QUEEN:
-            box(0,0,.18, .18,.18,.18);
-            ball(0,0,.53,.11);
+            add(cube,color,0,0,.18, .18,.18,.18,0,piece);
+            add(sphere,color,0,0,.47, .11,.11,.11,0,piece);
             break;
          case PieceType.KING:
-            box(0,0,.18, .18,.18,.18);
-            box(0,0,.53, .085,.085,.10);
+            add(cube,color,0,0,.18, .18,.18,.18,0,piece);
+            add(cube,color,0,0,.46, .085,.085,.10,0,piece);
             break;
       }
       return piece;
