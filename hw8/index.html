@@ -70,7 +70,8 @@ function Scene() {
       vPos.z *= -1.;
       vNor = nor.xyz;
       vUV = aUV;
-      gl_Position = vec4(vPos, 1.);
+      // Preserve perspective W and clip just in front of the head-level camera.
+      gl_Position = vec4(pos.xy, pos.w - .1, pos.w);
    }`;
 
    this.fragmentShader = `#version 300 es
@@ -181,22 +182,39 @@ function Scene() {
       m.pop();
    }
 
-   function hand(side, bend, motion) {
+   function arm(side, bend, motion) {
       m.push();
 
-      // The arms enter the view from below and extend away from the viewer.
-      m.move(side * .32, -.58, .18);
-      m.turnZ(-side * .12);
-      m.turnX(-.65);
+      // Shoulders sit below the head-level view and behind the hands (+Z).
+      let shoulderYaw = side * .55;
+      let shoulderPitch = -1.9;
+      m.move(side * .32, -.32, 0);
+      m.turnZ(shoulderYaw);
+      m.turnX(shoulderPitch);
+      joint(.085, skin);
+      segment(.36, .075, skin);
+
+      // Elbows open outward; the forearms angle inward and forward toward the hands.
+      joint(.07, skin);
+      m.turnX(-shoulderPitch);
+      m.turnZ(-shoulderYaw + side * .35);
+      m.turnX(-.8);
       if (side == 1 && action == 'smash')
          m.turnX(.8 * motion);
 
-      // Forearm: the cylinder ends at the wrist.
+      // Forearm: carry the wrist, hand, and held sword to its endpoint.
       segment(.30, .06, skin);
+      hand(side, bend);
+      m.pop();
+   }
 
-      // Wrist: turn the palm and fingers inward.
+   function hand(side, bend) {
+      m.push();
+
+      // Turn the palms partly toward each other instead of facing downward.
       joint(.06, skin);
-      m.turnY(-side * Math.PI / 4);
+      m.turnY(side * 13 * Math.PI / 12);
+      m.turnX(-.45);
 
       // Rotate the grip and the entire hand together to aim the sword upward.
       if (side == 1 && holdingSword)
@@ -271,15 +289,16 @@ function Scene() {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // Set the shared view transform and apply the breathing offset.
+      // Place the eye at the model origin, looking forward along -Z.
       m.identity();
-      m.perspective(3);
+      m.perspective(.65);
+      m.move(0, 0, .65);
       m.scale(.85);
       m.move(swayX, swayY, swayZ);
 
-      // Draw both hands; the right hand also carries the sword and smash motion.
-      hand(-1, bend, 0);
-      hand(1, swordBend, motion);
+      // Draw both arm chains; the right hand carries the sword and smash motion.
+      arm(-1, bend, 0);
+      arm(1, swordBend, motion);
    };
 
 }
