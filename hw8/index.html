@@ -2,8 +2,8 @@
 
 <button onclick="resetPose()">RESET</button>
 <button onclick="targetBend = 1">FIST</button>
-<button onclick="holdSword()">HOLD SWORD</button>
-<button id="smashButton" onclick="startAction('smash')" disabled>SMASH</button>
+<button onclick="holdSword()">SWORD</button>
+<button id="smashButton" disabled>SMASH(TODO)</button>
 
 <center><canvas id=canvas width=800 height=800 style="background: linear-gradient(#80a0ff 0%, #c3d4ed 48%, #718876 49%, #455e50 100%)"></canvas>
 
@@ -15,12 +15,13 @@
 // Buttons set the destination; update() gradually moves toward it.
 let targetBend = .5;
 let holdingSword = false;
+let drawStart = null;
 let action = '';
 let actionStart = 0;
 
 function holdSword() {
-   holdingSword = true;
-   smashButton.disabled = false;
+   if (!holdingSword && drawStart === null)
+      drawStart = Date.now() / 1000;
 }
 
 function startAction(name) {
@@ -33,8 +34,8 @@ function startAction(name) {
 function resetPose() {
    targetBend = .5;
    holdingSword = false;
+   drawStart = null;
    action = '';
-   smashButton.disabled = true;
 }
 
 function Scene() {
@@ -107,6 +108,22 @@ function Scene() {
    let swordBend = .5;
    let previousTime = Date.now() / 1000;
    let startTime = previousTime;
+   let drawElapsed = 0; // Seconds since the draw started.
+   let drawAmount = 0;  // Smoothed progress from grip to ready pose.
+
+   // Shared arm dimensions and rest pose.
+   const upperLength = .36, lowerLength = .30;
+   const shoulderYaw = .55, shoulderPitch = -1.9;
+   const forearmYaw = .35, forearmPitch = -.8;
+   const shoulder = [.32, -.32, 0];
+   const upper = [-Math.sin(shoulderYaw) * Math.cos(shoulderPitch),
+                   Math.cos(shoulderYaw) * Math.cos(shoulderPitch),
+                   Math.sin(shoulderPitch)].map(v => v * upperLength); // Shoulder-to-elbow vector.
+   const lower = [-Math.sin(forearmYaw) * Math.cos(forearmPitch),
+                   Math.cos(forearmYaw) * Math.cos(forearmPitch),
+                   Math.sin(forearmPitch)].map(v => v * lowerLength); // Elbow-to-wrist vector.
+   const rest = upper.map((v, i) => v + lower[i]); // Rest wrist relative to shoulder.
+   const grip = [-.10 - shoulder[0], -.68 - shoulder[1], -.28]; // Grip wrist relative to shoulder.
 
    // Choose one fixed noise offset per axix based on uniform.
    const noiseX = Math.random() * 100;
@@ -184,28 +201,72 @@ function Scene() {
       m.pop();
    }
 
+   // Solve the two arm segments for a wrist target relative to the shoulder.
+   function elbowIK(target, aim) {
+      let dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+      let cc = dot(target, target); // Squared shoulder-to-wrist distance.
+      let x = (1 + (upperLength ** 2 - lowerLength ** 2) / cc) / 2; // Elbow's position along target.
+      let projection = dot(target, aim) / cc; // Aim component along target.
+      let perpendicular = aim.map((v, i) => v - projection * target[i]); // Elbow bend direction.
+      let y = Math.sqrt(Math.max(0, upperLength ** 2 - cc * x * x) / dot(perpendicular, perpendicular)); // Bend offset scale.
+      return target.map((v, i) => x * v + y * perpendicular[i]);
+   }
+
+   // Draw the right arm along the reach and draw trajectory.
+   function drawingArm(bend, sway) {
+      let reach = Math.min(1, drawElapsed / .65); // Progress toward the grip.
+      reach = reach * reach * (3 - 2 * reach);
+      let amount = drawElapsed < .65 ? reach : 1 - drawAmount; // 0 at rest, 1 at grip.
+      let target = rest.map((v, i) => v + (grip[i] - v) * amount); // Wrist relative to shoulder.
+
+      // Add the existing noise smoothly during the draw.
+      if (holdingSword) {
+         target = target.map((v, i) => v + 3 * sway[i] * Math.sin(Math.PI * drawAmount));
+         let distance = Math.hypot(...target);
+         let maxReach = upperLength + lowerLength - .001;
+         if (distance > maxReach)
+            target = target.map(v => v * maxReach / distance);
+      }
+      let elbow = elbowIK(target, upper); // Elbow relative to shoulder.
+
+      m.push();
+      m.move(shoulder);
+      joint(.085, skin);
+      m.push();
+      m.turnZ(Math.atan2(-elbow[0], elbow[1]));
+      m.turnX(Math.atan2(elbow[2], Math.hypot(elbow[0], elbow[1])));
+      segment(upperLength, .075, skin);
+      m.pop();
+      m.move(elbow);
+      joint(.07, skin);
+      let forearm = target.map((v, i) => v - elbow[i]); // Elbow-to-wrist vector.
+      m.turnZ(Math.atan2(-forearm[0], forearm[1]));
+      m.turnX(Math.atan2(forearm[2], Math.hypot(forearm[0], forearm[1])));
+      segment(lowerLength, .06, skin);
+      hand(1, bend);
+      m.pop();
+   }
+
    function arm(side, bend, motion) {
       m.push();
 
       // Shoulders sit below the head-level view and behind the hands (+Z).
-      let shoulderYaw = side * .55;
-      let shoulderPitch = -1.9;
-      m.move(side * .32, -.32, 0);
-      m.turnZ(shoulderYaw);
+      m.move(side * shoulder[0], shoulder[1], shoulder[2]);
+      m.turnZ(side * shoulderYaw);
       m.turnX(shoulderPitch);
       joint(.085, skin);
-      segment(.36, .075, skin);
+      segment(upperLength, .075, skin);
 
       // Elbows open outward; the forearms angle inward and forward toward the hands.
       joint(.07, skin);
       m.turnX(-shoulderPitch);
-      m.turnZ(-shoulderYaw + side * .35);
-      m.turnX(-.8);
+      m.turnZ(side * (forearmYaw - shoulderYaw));
+      m.turnX(forearmPitch);
       if (side == 1 && action == 'smash')
          m.turnX(.8 * motion);
 
       // Forearm: carry the wrist, hand, and held sword to its endpoint.
-      segment(.30, .06, skin);
+      segment(lowerLength, .06, skin);
       hand(side, bend);
       m.pop();
    }
@@ -276,13 +337,24 @@ function Scene() {
       let t = time - startTime;
       previousTime = time;
 
+      // Reach for the grip, then draw the sword into the ready pose.
+      if (drawStart !== null) {
+         drawElapsed = time - drawStart;
+         holdingSword = drawElapsed >= .65;
+         let progress = Math.min(1, Math.max(0, (drawElapsed - 1.5) / 1.35));
+         drawAmount = progress * progress * (3 - 2 * progress);
+         if (progress === 1) {
+            drawStart = null;
+         }
+      }
+
       // Move both hands' finger curls toward their targets at a fixed speed.
       let step = dt * .6;
       bend += Math.max(-step, Math.min(step, targetBend - bend));
       let rightTarget = holdingSword ? 1 : targetBend;
       swordBend += Math.max(-step, Math.min(step, rightTarget - swordBend));
 
-      // Animate the smash out and back over one second, then end the action.
+      // Animate the existing smash motion.
       let progress = time - actionStart;
       if (action && progress >= 1)
          action = '';
@@ -291,9 +363,11 @@ function Scene() {
       // Breathe every four seconds, with a small, slow drift on each axis.
       let phase = 2 * Math.PI * t / 4;
       let driftTime = t * .35;
-      let swayX = .015 * noise(driftTime, noiseX, .5);
-      let swayY = .014 * Math.sin(phase) + .006 * noise(driftTime, noiseY, .5);
-      let swayZ = .010 * Math.sin(phase + Math.PI / 3) + .006 * noise(driftTime, noiseZ, .5);
+      let driftX = .015 * noise(driftTime, noiseX, .5);
+      let driftY = .006 * noise(driftTime, noiseY, .5);
+      let driftZ = .006 * noise(driftTime, noiseZ, .5);
+      let swayY = .014 * Math.sin(phase) + driftY;
+      let swayZ = .010 * Math.sin(phase + Math.PI / 3) + driftZ;
 
       // Clear the previous frame's color and depth.
       gl.clearColor(0, 0, 0, 0);
@@ -304,11 +378,14 @@ function Scene() {
       m.perspective(.65);
       m.move(0, 0, .65);
       m.scale(.85);
-      m.move(swayX, swayY, swayZ);
+      m.move(driftX, swayY, swayZ);
 
       // Draw both arm chains; the right hand carries the sword and smash motion.
       arm(-1, bend, 0);
-      arm(1, swordBend, motion);
+      if (drawStart !== null)
+         drawingArm(swordBend, [driftX, driftY, driftZ]);
+      else
+         arm(1, swordBend, motion);
    };
 
 }
