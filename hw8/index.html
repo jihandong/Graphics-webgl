@@ -155,9 +155,10 @@ function Scene() {
       // Place the grip across the palm, inside the curled fingers.
       m.move(-.105, .10, .085);
       m.turnZ(-Math.PI / 2);
+      m.turnY(-.21);
 
       // Handle.
-      segment(.32, .018, black);
+      segment(.32, .027, black);
 
       // Guard.
       m.push();
@@ -166,15 +167,16 @@ function Scene() {
       m.pop();
 
       // Blade.
+      let bladeHalfLength = .559 * 1.6;
       m.push();
-      m.move(0, .559, 0);
-      m.scale(.06, .559, .012);
+      m.move(0, bladeHalfLength, 0);
+      m.scale(.06, bladeHalfLength, .012);
       draw(cube, silver, m);
       m.pop();
 
       // A rotated square gives the blade a 90-degree point.
       m.push();
-      m.move(0, 1.118, 0);
+      m.move(0, 2 * bladeHalfLength, 0);
       m.turnZ(Math.PI / 4);
       m.scale(.06 / Math.sqrt(2), .06 / Math.sqrt(2), .012);
       draw(cube, silver, m);
