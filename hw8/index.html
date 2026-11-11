@@ -242,12 +242,18 @@ function Scene() {
       // Thumb: two segments extending from the side of the palm.
       m.push();
       m.move(side * .105, .055, .005);
-      m.turnZ(-side * .85);
-      m.turnY(side * bend * .55);
-      m.turnX(bend * .55);
+      if (side == 1 && holdingSword) {
+         // Curl the thumb inward and around the grip toward the index finger.
+         m.turnZ(.35);
+         m.turnX(bend * 1.6);
+      } else {
+         m.turnZ(-side * .85);
+         m.turnY(side * bend * .55);
+         m.turnX(bend * .55);
+      }
       joint(.027);
       segment(.075, .025, glove);
-      m.turnX(bend * 1.0);
+      m.turnX(bend * (side == 1 && holdingSword ? -1 : 1));
       joint(.022, skin);
       segment(.055, .021, skin);
       joint(.020, skin);
