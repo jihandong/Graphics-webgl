@@ -1,0 +1,266 @@
+<body bgcolor=#80a0ff><font face=helvetica>
+
+<button onclick="resetPose()">RESET</button>
+<button onclick="targetBend = 1">FIST</button>
+<button onclick="holdSword()">HOLD SWORD</button>
+<button id="smashButton" onclick="startAction('smash')" disabled>SMASH</button>
+
+<center><canvas id=canvas width=800 height=800 style="background: linear-gradient(#80a0ff 0%, #c3d4ed 48%, #718876 49%, #455e50 100%)"></canvas>
+
+<script src=library.js></script>
+<script src=shape.js></script>
+<script src=webgl3.js></script>
+<script>
+
+// Buttons set the destination; update() gradually moves toward it.
+let targetBend = .5;
+let holdingSword = false;
+let action = '';
+let actionStart = 0;
+
+function holdSword() {
+   holdingSword = true;
+   smashButton.disabled = false;
+}
+
+function startAction(name) {
+   if (holdingSword) {
+      action = name;
+      actionStart = Date.now() / 1000;
+   }
+}
+
+function resetPose() {
+   targetBend = .5;
+   holdingSword = false;
+   action = '';
+   smashButton.disabled = true;
+}
+
+function Scene() {
+
+   // PHONG PARAMETERS OF SOME COMMON MATERIALS
+
+   let gold = { ambient: [.3, .2, .0], diffuse: [.15, .1, 0], specular: [.3, .2, .0, 10] };
+   let silver = { ambient: [.2, .2, .2], diffuse: [.1, .1, .1], specular: [.2, .2, .2, 10] };
+   let redPlastic = { ambient: [.2, .0, .0], diffuse: [.6, .0, .0], specular: [.1, .1, .1, 10] };
+   let bluePlastic = { ambient: [.0, .0, .2], diffuse: [.0, .0, .6], specular: [.1, .1, .1, 10] };
+   let pinkPlastic = { ambient: [.2, .1, .1], diffuse: [.6, .3, .3], specular: [.1, .1, .1, 10] };
+   let black = { ambient: [.0, .0, .0], diffuse: [.0, .0, .0], specular: [.0, .0, .0, 10] };
+
+   // DEFINE VERTEX MAP, VERTEX SHADER AND FRAGMENT SHADER FOR THIS SCENE
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV: { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+   void main() {
+      vec4 pos = uMF * vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.) * uMI;
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vUV = aUV;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+
+   vec3 La = vec3(-.7);                     // LIGHT SOURCE DIRECTIONS
+   vec3 Lb = vec3( .7);
+
+   vec3 W = vec3(0.,0.,-1.);                // DIRECTION FROM CAMERA INTO THE SCREEN
+
+   void main() {
+      vec3 N = normalize(vNor);             // PHONG SHADING FROM TWO LIGHT SOURCES
+      vec3 R = 2. * dot(W,N) * N - W;
+      vec3 color = uAmbient
+         + uDiffuse * max(0.,dot(N,La)) + uSpecular.rgb * pow(max(0.,dot(R,La)), uSpecular.a)
+         + uDiffuse * max(0.,dot(N,Lb)) + uSpecular.rgb * pow(max(0.,dot(R,Lb)), uSpecular.a);
+      fragColor = vec4(sqrt(color),1.);
+   }`;
+
+   let m = new Matrix();
+   let sphere = Shape.sphere(16, 8);
+   let cylinder = Shape.cylinder(16);
+   let cube = Shape.cube();
+   let skin = { ambient: [.22, .12, .09], diffuse: [.55, .32, .24], specular: [.15, .12, .1, 15] };
+   let glove = { ambient: [.045, .016, .007], diffuse: [.11, .035, .012], specular: [.035, .022, .012, 12] };
+   let bend = .5;
+   let swordBend = .5;
+   let previousTime = Date.now() / 1000;
+
+   // A cylinder is along its local z axis. Rotate it to make a segment along y.
+   // The extra push/pop keeps the scale from affecting the next joint.
+   function segment(length, radius, material) {
+      m.push();
+      m.move(0, length / 2, 0);
+      m.turnX(Math.PI / 2);
+      m.scale(radius, radius, length / 2);
+      draw(cylinder, material, m);
+      m.pop();
+      m.move(0, length, 0);
+   }
+
+   function joint(radius, material = glove) {
+      m.push();
+      m.scale(radius, radius, radius);
+      draw(sphere, material, m);
+      m.pop();
+   }
+
+   function finger(x, length, radius, bend, spread) {
+      m.push();
+      m.move(x, .155, 0);
+      m.turnZ(spread);
+      let lengths = [length * .43, length * .33, length * .24];
+      let angles = [1.2, 1.35, 1.0];
+      for (let i = 0; i < 3; i++) {
+         m.turnX(bend * angles[i]);
+
+         // The last segment is exposed by the fingerless glove.
+         let material = i == 2 ? skin : glove;
+         joint(radius * (1 - i * .12), material);
+         segment(lengths[i], radius * (1 - i * .12), material);
+      }
+      joint(radius * .76, skin);
+      m.pop();
+   }
+
+   function sword() {
+      m.push();
+      // Place the grip across the palm, inside the curled fingers.
+      m.move(-.105, .10, .085);
+      m.turnZ(-Math.PI / 2);
+
+      // Handle.
+      segment(.32, .018, black);
+
+      // Guard.
+      m.push();
+      m.scale(.135, .015, .025);
+      draw(cube, gold, m);
+      m.pop();
+
+      // Blade.
+      m.push();
+      m.move(0, .559, 0);
+      m.scale(.06, .559, .012);
+      draw(cube, silver, m);
+      m.pop();
+
+      // A rotated square gives the blade a 90-degree point.
+      m.push();
+      m.move(0, 1.118, 0);
+      m.turnZ(Math.PI / 4);
+      m.scale(.06 / Math.sqrt(2), .06 / Math.sqrt(2), .012);
+      draw(cube, silver, m);
+      m.pop();
+      m.pop();
+   }
+
+   function hand(side, bend, motion) {
+      m.push();
+
+      // The arms enter the view from below and extend away from the viewer.
+      m.move(side * .32, -.58, .18);
+      m.turnZ(-side * .12);
+      m.turnX(-.65);
+      if (side == 1 && action == 'smash')
+         m.turnX(.8 * motion);
+
+      // Forearm: the cylinder ends at the wrist.
+      segment(.30, .06, skin);
+
+      // Wrist: turn the palm and fingers inward.
+      joint(.06, skin);
+      m.turnY(-side * Math.PI / 4);
+
+      // Rotate the grip and the entire hand together to aim the sword upward.
+      if (side == 1 && holdingSword)
+         m.turnZ(1.15);
+
+      // Palm:
+      m.push();
+      m.move(0, .075, 0);
+      m.scale(.115, .105, .038);
+      draw(sphere, glove, m);
+      m.pop();
+
+      // Index finger.
+      finger(side * .085, .18, .020, bend, side * .08);
+
+      // Middle finger.
+      finger(side * .029, .21, .022, bend, side * .025);
+
+      // Ring finger.
+      finger(-side * .029, .20, .022, bend, -side * .025);
+
+      // Little finger.
+      finger(-side * .085, .16, .020, bend, -side * .08);
+
+      // Thumb: two segments extending from the side of the palm.
+      m.push();
+      m.move(side * .105, .055, .005);
+      m.turnZ(-side * .85);
+      m.turnY(side * bend * .55);
+      m.turnX(bend * .55);
+      joint(.027);
+      segment(.075, .025, glove);
+      m.turnX(bend * 1.0);
+      joint(.022, skin);
+      segment(.055, .021, skin);
+      joint(.020, skin);
+      m.pop();
+
+      // The right hand carries the sword, so it inherits the wrist motion.
+      if (side == 1 && holdingSword)
+         sword();
+      m.pop();
+   }
+
+   this.update = () => {
+      let time = Date.now() / 1000;
+      let dt = Math.min(time - previousTime, .1);
+      previousTime = time;
+      // Move at a fixed speed, even if a different button is clicked mid-motion.
+      let step = dt * .6;
+      bend += Math.max(-step, Math.min(step, targetBend - bend));
+      let rightTarget = holdingSword ? 1 : targetBend;
+      swordBend += Math.max(-step, Math.min(step, rightTarget - swordBend));
+
+      // Each action travels out and back over one second.
+      let progress = time - actionStart;
+      if (action && progress >= 1)
+         action = '';
+      let motion = action ? Math.sin(Math.PI * progress) : 0;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      m.identity();
+      m.perspective(3);
+      m.scale(.85);
+      hand(-1, bend, 0);
+      hand(1, swordBend, motion);
+   };
+
+}
+
+gl_start(canvas, new Scene());
+</script>
+
