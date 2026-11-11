@@ -105,6 +105,12 @@ function Scene() {
    let bend = .5;
    let swordBend = .5;
    let previousTime = Date.now() / 1000;
+   let startTime = previousTime;
+
+   // Choose one fixed noise offset per axix based on uniform.
+   const noiseX = Math.random() * 100;
+   const noiseY = Math.random() * 100;
+   const noiseZ = Math.random() * 100;
 
    // A cylinder is along its local z axis. Rotate it to make a segment along y.
    // The extra push/pop keeps the scale from affecting the next joint.
@@ -236,25 +242,42 @@ function Scene() {
    }
 
    this.update = () => {
+      // Update frame timing, limiting the step after a long pause.
       let time = Date.now() / 1000;
       let dt = Math.min(time - previousTime, .1);
+      let t = time - startTime;
       previousTime = time;
-      // Move at a fixed speed, even if a different button is clicked mid-motion.
+
+      // Move both hands' finger curls toward their targets at a fixed speed.
       let step = dt * .6;
       bend += Math.max(-step, Math.min(step, targetBend - bend));
       let rightTarget = holdingSword ? 1 : targetBend;
       swordBend += Math.max(-step, Math.min(step, rightTarget - swordBend));
 
-      // Each action travels out and back over one second.
+      // Animate the smash out and back over one second, then end the action.
       let progress = time - actionStart;
       if (action && progress >= 1)
          action = '';
       let motion = action ? Math.sin(Math.PI * progress) : 0;
+
+      // Breathe every four seconds, with a small, slow drift on each axis.
+      let phase = 2 * Math.PI * t / 4;
+      let driftTime = t * .35;
+      let swayX = .015 * noise(driftTime, noiseX, .5);
+      let swayY = .014 * Math.sin(phase) + .006 * noise(driftTime, noiseY, .5);
+      let swayZ = .010 * Math.sin(phase + Math.PI / 3) + .006 * noise(driftTime, noiseZ, .5);
+
+      // Clear the previous frame's color and depth.
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // Set the shared view transform and apply the breathing offset.
       m.identity();
       m.perspective(3);
       m.scale(.85);
+      m.move(swayX, swayY, swayZ);
+
+      // Draw both hands; the right hand also carries the sword and smash motion.
       hand(-1, bend, 0);
       hand(1, swordBend, motion);
    };
