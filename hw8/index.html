@@ -247,8 +247,10 @@ function Scene() {
          m.turnZ(.35);
          m.turnX(bend * 1.6);
       } else {
-         m.turnZ(-side * .85);
-         m.turnY(side * bend * .55);
+         // Fold the thumb across the palm as the hand closes into a fist.
+         let fist = Math.max(0, (bend - .5) * 2);
+         m.turnZ(side * (-.85 + 1.95 * fist));
+         m.turnY(side * bend * (.55 - .4 * fist));
          m.turnX(bend * .55);
       }
       joint(.027);
