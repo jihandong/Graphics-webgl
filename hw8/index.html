@@ -229,17 +229,24 @@ function Scene() {
       }
       let elbow = elbowIK(target, upper); // Elbow relative to shoulder.
 
+      // Position the shoulder.
       m.push();
       m.move(shoulder);
       joint(.085, skin);
+
+      // Aim the upper arm at the elbow, then restore the shoulder frame.
       m.push();
       m.turnZ(Math.atan2(-elbow[0], elbow[1]));
       m.turnX(Math.atan2(elbow[2], Math.hypot(elbow[0], elbow[1])));
       segment(upperLength, .075, skin);
       m.pop();
+
+      // Position the elbow and find the direction to the wrist.
       m.move(elbow);
       joint(.07, skin);
-      let forearm = target.map((v, i) => v - elbow[i]); // Elbow-to-wrist vector.
+      let forearm = target.map((v, i) => v - elbow[i]);
+
+      // Aim the forearm at the wrist; the hand inherits its orientation.
       m.turnZ(Math.atan2(-forearm[0], forearm[1]));
       m.turnX(Math.atan2(forearm[2], Math.hypot(forearm[0], forearm[1])));
       segment(lowerLength, .06, skin);
