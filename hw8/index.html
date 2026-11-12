@@ -221,7 +221,7 @@ function Scene() {
 
       // Add the existing noise smoothly during the draw.
       if (holdingSword) {
-         target = target.map((v, i) => v + 3 * sway[i] * Math.sin(Math.PI * drawAmount));
+         target = target.map((v, i) => v + 6 * sway[i] * Math.sin(Math.PI * drawAmount));
          let distance = Math.hypot(...target);
          let maxReach = upperLength + lowerLength - .001;
          if (distance > maxReach)
