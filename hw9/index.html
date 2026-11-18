@@ -1,17 +1,94 @@
-<center><canvas id=canvas width=1200 height=1200></canvas>
-<script src=library.js></script>
-<script src=shape.js></script>
-<script src=webgl4.js></script>
-<script>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+   <meta charset="utf-8">
+   <title>Dungeon</title>
+   <style>
+      body { margin: 0; background: #181715; color: #ddd; font: 15px sans-serif; text-align: center; }
+      canvas { display: block; width: min(90vw, 800px); height: min(90vw, 800px); margin: 20px auto 10px; background: black; }
+   </style>
+</head>
+<body>
+   <canvas id="canvas" width="800" height="800"></canvas>
+   <p>Click to look around · Arrow keys to move · Esc to release the mouse</p>
+   <script src="library.js"></script>
+   <script src="webgl4.js"></script>
+   <script>
+// 0 is a wall, 1 is a passage. The area outside the map is also a wall.
+let map = [
+   [0,0,0,0,0,0,0,0,0,0],
+   [0,1,1,0,1,1,1,1,1,0],
+   [0,1,1,0,1,0,0,0,1,0],
+   [0,1,1,1,1,0,1,1,1,0],
+   [0,1,0,0,1,0,1,0,0,0],
+   [0,1,1,1,1,1,1,1,1,0],
+   [0,1,0,1,0,0,0,0,1,0],
+   [0,1,1,1,1,1,1,1,1,0],
+   [0,0,0,0,0,0,0,0,0,0],
+];
+
+function isPassage(x, z) {
+   return map[z]?.[x] === 1;
+}
+
+// Each passage cell gets a floor, a ceiling, and a wall along every blocked edge.
+// As in HW9, each vertex contains a position, a normal, and UV coordinates.
+function makeDungeon() {
+   let floor = [], wall = [], ceiling = [];
+   // Split each rectangular surface into two triangles and map one texture across it.
+   function quad(mesh, a, b, c, d, normal) {
+      let uv = [[0,0], [1,0], [1,1], [0,1]];
+      let points = [a,b,c,d];
+      for (let i of [0,1,2,0,2,3])
+         mesh.push(...points[i], ...normal, ...uv[i]);
+   }
+   for (let z = 0; z < map.length; z++) {
+      for (let x = 0; x < map[z].length; x++) {
+         if (!isPassage(x, z)) continue;
+         quad(floor, [x,0,z], [x+1,0,z], [x+1,0,z+1], [x,0,z+1], [0,1,0]);
+         quad(ceiling, [x,2,z], [x+1,2,z], [x+1,2,z+1], [x,2,z+1], [0,-1,0]);
+         if (!isPassage(x,z-1))
+            quad(wall, [x,0,z], [x+1,0,z], [x+1,2,z], [x,2,z], [0,0,1]);
+         if (!isPassage(x,z+1))
+            quad(wall, [x+1,0,z+1], [x,0,z+1], [x,2,z+1], [x+1,2,z+1], [0,0,-1]);
+         if (!isPassage(x-1,z))
+            quad(wall, [x,0,z+1], [x,0,z], [x,2,z], [x,2,z+1], [1,0,0]);
+         if (!isPassage(x+1,z))
+            quad(wall, [x+1,0,z], [x+1,0,z+1], [x+1,2,z+1], [x+1,2,z], [-1,0,0]);
+      }
+   }
+   return [floor, wall, ceiling].map(vertices => new Float32Array(vertices));
+}
+
+// Track held keys and use mouse movement to turn the camera when the pointer is locked.
+let keys = {};
+let player = { x: 1.5, z: 1.5, yaw: Math.PI, pitch: 0 };
+window.addEventListener('keydown', e => {
+   if (e.key.startsWith('Arrow')) {
+      keys[e.key] = true;
+      e.preventDefault();
+   }
+});
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+window.addEventListener('blur', () => { keys = {}; });
+canvas.addEventListener('click', () => canvas.requestPointerLock());
+document.addEventListener('mousemove', e => {
+   if (document.pointerLockElement !== canvas) return;
+   // Yaw turns left and right; pitch looks up and down and stays short of vertical.
+   player.yaw -= e.movementX * .003;
+   player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - e.movementY * .003));
+});
+
+// Check the player radius against walls. Moving each axis separately allows sliding.
+function canMove(x, z) {
+   let radius = .18;
+   for (let dx of [-radius, radius])
+      for (let dz of [-radius, radius])
+         if (!isPassage(Math.floor(x + dx), Math.floor(z + dz))) return false;
+   return true;
+}
+
 function Scene() {
-
-   // DEFINE SOME USEFUL MATERIALS
-
-   let whitePlastic = { ambient: [.2,.2,.2], diffuse: [.6,.6,.6], specular: [.1,.1,.1,10] };
-   let redPlastic   = { ambient: [.2,.0,.0], diffuse: [.6,.0,.0], specular: [.1,.1,.1,10] };
-
-   // DEFINE VERTEX MAP, VERTEX SHADER AND FRAGMENT SHADER FOR THIS SCENE
-
    this.vertexSize = 8;
    this.vertexAttributes = {
       aPos: { size: 3, position: 0 },
@@ -19,95 +96,86 @@ function Scene() {
       aUV:  { size: 2, position: 6 },
    };
 
+   // Transform world positions into camera space, then apply perspective and clipping.
    this.vertexShader = `#version 300 es
-   in  vec3 aPos, aNor;
-   in  vec2 aUV;
+   in vec3 aPos, aNor;
+   in vec2 aUV;
+   uniform mat4 uMF;
    out vec3 vPos, vNor;
    out vec2 vUV;
-   uniform mat4 uMF, uMI;
    void main() {
-      vec4 pos = uMF * vec4(aPos, 1.);
-      vec4 nor = vec4(aNor, 0.) * uMI;
-      vPos = pos.xyz / pos.w;
-      vPos.z *= -1.;
-      vNor = nor.xyz;
+      vec4 view = uMF * vec4(aPos, 1.);
+      // A visible point has negative view-space Z. Set W to -Z for perspective division.
+      float near = .05, far = 30.;
+      gl_Position = vec4(view.x, view.y,
+         -(far + near) / (far - near) * view.z - 2. * far * near / (far - near),
+         -view.z);
+      vPos = aPos;
+      vNor = aNor;
       vUV = aUV;
-      gl_Position = vec4(vPos, 1.);
    }`;
 
+   // Place the light at the camera and dim surfaces based on distance and orientation.
    this.fragmentShader = `#version 300 es
    precision highp float;
-
-   in  vec3 vPos, vNor;
-   in  vec2 vUV;
+   in vec3 vPos, vNor;
+   in vec2 vUV;
+   uniform sampler2D uSampler[16];
+   uniform int uTexture;
+   uniform vec3 uEye;
    out vec4 fragColor;
-   uniform vec3 uAmbient, uDiffuse;
-   uniform vec4 uSpecular;
-
-   uniform sampler2D uSampler[16];          // YOU CAN HAVE UP TO 16 TEXTURES
-   uniform int uTexture;                    // INDEX OF THE ACTIVE TEXTURE
-   uniform float uSheer;
-
-   vec3 La = vec3(-.7);                     // LIGHT SOURCE DIRECTIONS
-   vec3 Lb = vec3( .7);
-
-   vec3 W = vec3(0.,0.,-1.);                // DIRECTION FROM CAMERA INTO THE SCREEN
-
    void main() {
-
-      vec4 txtr = vec4(1.);
-      if (uTexture == 0) txtr = texture(uSampler[0], vUV);
-      if (uTexture == 1) txtr = texture(uSampler[1], vUV);
-      if (uTexture == 2) txtr = texture(uSampler[2], vUV);
-      if (uTexture == 3) txtr = texture(uSampler[3], vUV);
-
-      vec3 N = normalize(vNor);             // PHONG SHADING FROM TWO LIGHT SOURCES
-      vec3 R = W - 2. * dot(W,N) * N;
-      vec3 color = uAmbient
-         + (uDiffuse * max(0.,dot(N,La)) + uSpecular.rgb * pow(max(0.,dot(R,La)), uSpecular.a)) * .5
-         +  uDiffuse * max(0.,dot(N,Lb)) + uSpecular.rgb * pow(max(0.,dot(R,Lb)), uSpecular.a);
-
-      fragColor = vec4(txtr.rgb * sqrt(color), 1. - txtr.r * uSheer);
+      vec3 color = vec3(1.);
+      if (uTexture == 0) color = texture(uSampler[0], vUV).rgb;
+      if (uTexture == 1) color = texture(uSampler[1], vUV).rgb;
+      if (uTexture == 2) color = texture(uSampler[2], vUV).rgb;
+      // The dot product measures how directly the surface faces the light.
+      // The denominator dims the light with the square of the distance.
+      vec3 toLight = uEye - vPos;
+      float distance = length(toLight);
+      float facing = max(0., dot(normalize(vNor), normalize(toLight)));
+      float brightness = (0.3 + 0.7 * facing) / (1. + 0.4 * distance * distance);
+      fragColor = vec4(color * brightness, 1.);
    }`;
 
-   let startTime = Date.now() / 1000, blinkTime = 0, m = new Matrix();
-
-   // DEFINE SHAPES THAT WE WILL USE IN THIS SCENE
-
-   let cube = Shape.cube();
-   let message = [ Shape.text(' !"#$%&\'()*+,-./'),
-                   Shape.text('0123456789:;<=>?'),
-                   Shape.text('@ABCDEFGHIJKLMNO'),
-                   Shape.text('PQRSTUVWXYZ[\\]^_'),
-                   Shape.text('`abcdefghijklmno'),
-                   Shape.text('pqrstuvwxyz{|}~ ') ];
+   let meshes = makeDungeon();
+   let m = new Matrix();
+   // The shared draw function expects a material even though this shader uses textures.
+   let material = { ambient: [1,1,1], diffuse: [1,1,1], specular: [0,0,0,1] };
+   let previousTime = performance.now();
 
    this.init = () => {
       setUniform('1iv', 'uSampler', [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]);
-      loadTexture(0, 'font.png');
-      loadTexture(1, 'brick.png');
-   }
-
-   // RENDER ONE ANIMATION FRAME
+      loadTexture(0, 'floor.jpg');
+      loadTexture(1, 'wall.jpg');
+      loadTexture(2, 'ceiling.jpg');
+   };
 
    this.update = () => {
-      let time = Date.now() / 1000 - startTime;
-      m.identity().perspective(10);
+      // Use elapsed time for consistent speed and limit large jumps after a pause.
+      let now = performance.now();
+      let dt = Math.min((now - previousTime) / 1000, .05);
+      previousTime = now;
+      let forward = (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0);
+      let side = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+      // Rotate the forward and sideways inputs by yaw, and normalize diagonal movement.
+      let length = Math.hypot(forward, side) || 1;
+      let dx = (-Math.sin(player.yaw) * forward + Math.cos(player.yaw) * side) / length * 2 * dt;
+      let dz = (-Math.cos(player.yaw) * forward - Math.sin(player.yaw) * side) / length * 2 * dt;
+      // Resolve each axis separately so the player can slide along a wall.
+      if (canMove(player.x + dx, player.z)) player.x += dx;
+      if (canMove(player.x, player.z + dz)) player.z += dz;
 
-      setUniform('1f', 'uSheer', 0);
-      m.push().move(0,0,-.4).turnY(time).turnX(time/2).scale(.3).draw(cube,whitePlastic,1).pop();
-
-      setUniform('1f', 'uSheer', .5);
-      for (let n = 0 ; n < message.length ; n++)
-         m.push().move(0,.4-.16*n,0).turnY(time/2).move(-.7,0,0).scale(.08).draw(message[n],redPlastic,0).pop();
-
-      setUniform('1f', 'uSheer', 1);
-      let xy = (100*cursor[0]>>0) + ',' + (100*cursor[1]>>0);
-      m.push().move(-.9,.8,.5).scale(.03).draw(Shape.text('cursor = ' + xy),whitePlastic,0).pop();
-   }
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      setUniform('3fv', 'uEye', [player.x, 1.2, player.z]);
+      // Apply the inverse camera transform: translate the world, then rotate it.
+      m.identity().turnX(-player.pitch).turnY(-player.yaw).move(-player.x, -1.2, -player.z);
+      for (let i = 0; i < meshes.length; i++) m.draw(meshes[i], material, i);
+   };
 }
 
 gl_start(canvas, new Scene());
-</script>
-
-
+   </script>
+</body>
+</html>
