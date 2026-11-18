@@ -10,21 +10,45 @@
 </head>
 <body>
    <canvas id="canvas" width="800" height="800"></canvas>
-   <p>Click to look around · Arrow keys to move · Esc to release the mouse</p>
+   <p>Click to look around · WASD or arrow keys to move · Esc to release the mouse</p>
    <script src="library.js"></script>
+   <script src="shape.js"></script>
    <script src="webgl4.js"></script>
    <script>
-// 0 is a wall, 1 is a passage. The area outside the map is also a wall.
-let map = [
-   [0,0,0,0,0,0,0,0,0,0],
-   [0,1,1,0,1,1,1,1,1,0],
-   [0,1,1,0,1,0,0,0,1,0],
-   [0,1,1,1,1,0,1,1,1,0],
-   [0,1,0,0,1,0,1,0,0,0],
-   [0,1,1,1,1,1,1,1,1,0],
-   [0,1,0,1,0,0,0,0,1,0],
-   [0,1,1,1,1,1,1,1,1,0],
-   [0,0,0,0,0,0,0,0,0,0],
+
+let questions = [
+   { lines: ['VIDEO COMPRESSION:', 'PREFERRED COLOR SPACE?'],
+     left: 'YUV', right: 'RGB' },
+   { lines: ['AVOIDS GIMBAL LOCK,', 'SMOOTH INTERPOLATION?'],
+     left: 'EULER ANGLES', right: 'QUATERNION' },
+   { lines: ['3D GAUSSIAN SPLATTING', 'COVARIANCE MUST BE?'],
+     left: 'POSITIVE SEMIDEFINITE', right: 'NEGATIVE DEFINITE' },
+];
+
+let map = [ // 0: wall, 1: passage.
+   [0,0,0,0,0,0,0,0,0,0,0],
+   [0,0,0,0,0,1,0,0,0,0,0],
+   [0,1,1,1,1,1,1,1,0,0,0],
+   [0,1,0,0,0,0,0,1,0,0,0],
+   [0,1,0,0,0,1,1,1,0,0,0],
+   [0,0,0,0,0,1,0,0,0,0,0],
+   [0,0,0,1,1,1,1,1,1,1,0],
+   [0,0,0,1,0,0,0,0,0,1,0],
+   [0,0,0,1,1,1,0,0,0,1,0],
+   [0,0,0,0,0,1,0,0,0,0,0],
+   [0,1,1,1,1,1,1,1,0,0,0],
+   [0,1,0,0,0,0,0,1,0,0,0],
+   [0,1,0,0,0,1,1,1,0,0,0],
+   [0,0,0,0,0,1,0,0,0,0,0],
+   [0,0,0,0,0,1,0,0,0,0,0],
+   [0,0,0,0,0,0,0,0,0,0,0],
+];
+
+// XXX: Fixed, maybe auto? can be very complex
+let junctions = [
+   { x: 5, z: 2 },
+   { x: 5, z: 6 },
+   { x: 5, z: 10 },
 ];
 
 function isPassage(x, z) {
@@ -32,7 +56,6 @@ function isPassage(x, z) {
 }
 
 // Each passage cell gets a floor, a ceiling, and a wall along every blocked edge.
-// As in HW9, each vertex contains a position, a normal, and UV coordinates.
 function makeDungeon() {
    let floor = [], wall = [], ceiling = [];
    // Split each rectangular surface into two triangles and map one texture across it.
@@ -60,27 +83,61 @@ function makeDungeon() {
    return [floor, wall, ceiling].map(vertices => new Float32Array(vertices));
 }
 
+function makeFloorText() {
+   let vertices = [];
+   function addText(text, x, z, forwardX, forwardZ, size) {
+      let mesh = Shape.text(text);
+      for (let i = 0; i < mesh.length; i += 8) {
+         let across = (mesh[i] - text.length / 2) * size;
+         let forward = mesh[i + 1] * size;
+         vertices.push(x - forwardZ * across + forwardX * forward, .01,
+                       z + forwardX * across + forwardZ * forward,
+                       0, 1, 0, mesh[i + 6], mesh[i + 7]);
+      }
+   }
+   // Each pair of answers is placed in the entrances to the two branches.
+   function question(x, z, first, second) {
+      addText(first,  x + .5, z + .65, 0, 1, .038);
+      addText(second, x + .5, z + .40, 0, 1, .038);
+   }
+   function answers(x, z, left, right) {
+      addText(left,  x + 1.5, z + .5, 1, 0, .045);
+      addText(right, x - .5, z + .5, -1, 0, .045);
+   }
+   for (let i = 0; i < questions.length; i++) {
+      let { x, z } = junctions[i];
+      let { lines, left, right } = questions[i];
+      question(x, z, lines[0], lines[1]);
+      answers(x, z, left, right);
+   }
+   addText('EXIT', 5.5, 14.3, 0, 1, .08);
+   return new Float32Array(vertices);
+}
+
 // Track held keys and use mouse movement to turn the camera when the pointer is locked.
+// TODO: make a dungeon video game by merging into previous assignment
 let keys = {};
-let player = { x: 1.5, z: 1.5, yaw: Math.PI, pitch: 0 };
+let player = { x: 5.5, z: 1.5, yaw: Math.PI, pitch: 0 };
 window.addEventListener('keydown', e => {
-   if (e.key.startsWith('Arrow')) {
-      keys[e.key] = true;
+   let key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+   if (key.startsWith('Arrow') || ['w', 'a', 's', 'd'].includes(key)) {
+      keys[key] = true;
       e.preventDefault();
    }
 });
-window.addEventListener('keyup', e => { keys[e.key] = false; });
+window.addEventListener('keyup', e => {
+   let key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+   keys[key] = false;
+});
 window.addEventListener('blur', () => { keys = {}; });
 canvas.addEventListener('click', () => canvas.requestPointerLock());
 document.addEventListener('mousemove', e => {
    if (document.pointerLockElement !== canvas) return;
-   // Yaw turns left and right; pitch looks up and down and stays short of vertical.
    player.yaw -= e.movementX * .003;
    player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - e.movementY * .003));
 });
 
-// Check the player radius against walls. Moving each axis separately allows sliding.
-function canMove(x, z) {
+function canMove(x, z) { // Check radius against walls should be enough
    let radius = .18;
    for (let dx of [-radius, radius])
       for (let dz of [-radius, radius])
@@ -105,7 +162,6 @@ function Scene() {
    out vec2 vUV;
    void main() {
       vec4 view = uMF * vec4(aPos, 1.);
-      // A visible point has negative view-space Z. Set W to -Z for perspective division.
       float near = .05, far = 30.;
       gl_Position = vec4(view.x, view.y,
          -(far + near) / (far - near) * view.z - 2. * far * near / (far - near),
@@ -115,13 +171,15 @@ function Scene() {
       vUV = aUV;
    }`;
 
-   // Place the light at the camera and dim surfaces based on distance and orientation.
+   // XXX: Light based on distance
+   // TODO: we should add a torch model, maybe noise too, therefore jumping flame
    this.fragmentShader = `#version 300 es
    precision highp float;
    in vec3 vPos, vNor;
    in vec2 vUV;
    uniform sampler2D uSampler[16];
    uniform int uTexture;
+   uniform float uSheer;
    uniform vec3 uEye;
    out vec4 fragColor;
    void main() {
@@ -129,18 +187,26 @@ function Scene() {
       if (uTexture == 0) color = texture(uSampler[0], vUV).rgb;
       if (uTexture == 1) color = texture(uSampler[1], vUV).rgb;
       if (uTexture == 2) color = texture(uSampler[2], vUV).rgb;
-      // The dot product measures how directly the surface faces the light.
-      // The denominator dims the light with the square of the distance.
+
+      float alpha = 1.;
+      if (uTexture == 3) {
+         float ink = texture(uSampler[3], vUV).r;
+         alpha = 1. - ink * uSheer;
+         if (alpha < .02) discard;
+         color = vec3(.3, 1., 1.);
+      }
+
       vec3 toLight = uEye - vPos;
       float distance = length(toLight);
       float facing = max(0., dot(normalize(vNor), normalize(toLight)));
       float brightness = (0.3 + 0.7 * facing) / (1. + 0.4 * distance * distance);
-      fragColor = vec4(color * brightness, 1.);
+      if (uTexture == 3) brightness = min(1., brightness * 2.);
+      fragColor = vec4(color * brightness, alpha);
    }`;
 
    let meshes = makeDungeon();
+   let floorText = makeFloorText();
    let m = new Matrix();
-   // The shared draw function expects a material even though this shader uses textures.
    let material = { ambient: [1,1,1], diffuse: [1,1,1], specular: [0,0,0,1] };
    let previousTime = performance.now();
 
@@ -149,29 +215,33 @@ function Scene() {
       loadTexture(0, 'floor.jpg');
       loadTexture(1, 'wall.jpg');
       loadTexture(2, 'ceiling.jpg');
+      loadTexture(3, 'font.png');
    };
 
    this.update = () => {
-      // Use elapsed time for consistent speed and limit large jumps after a pause.
       let now = performance.now();
       let dt = Math.min((now - previousTime) / 1000, .05);
       previousTime = now;
-      let forward = (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0);
-      let side = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
-      // Rotate the forward and sideways inputs by yaw, and normalize diagonal movement.
+      let forward = (keys.ArrowUp || keys.w ? 1 : 0) - (keys.ArrowDown || keys.s ? 1 : 0);
+      let side = (keys.ArrowRight || keys.d ? 1 : 0) - (keys.ArrowLeft || keys.a ? 1 : 0);
+
       let length = Math.hypot(forward, side) || 1;
       let dx = (-Math.sin(player.yaw) * forward + Math.cos(player.yaw) * side) / length * 2 * dt;
       let dz = (-Math.cos(player.yaw) * forward - Math.sin(player.yaw) * side) / length * 2 * dt;
-      // Resolve each axis separately so the player can slide along a wall.
+
       if (canMove(player.x + dx, player.z)) player.x += dx;
       if (canMove(player.x, player.z + dz)) player.z += dz;
 
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       setUniform('3fv', 'uEye', [player.x, 1.2, player.z]);
-      // Apply the inverse camera transform: translate the world, then rotate it.
+
+      // Apply the inverse camera transform
       m.identity().turnX(-player.pitch).turnY(-player.yaw).move(-player.x, -1.2, -player.z);
+      setUniform('1f', 'uSheer', 0);
       for (let i = 0; i < meshes.length; i++) m.draw(meshes[i], material, i);
+      setUniform('1f', 'uSheer', 1);
+      m.draw(floorText, material, 3);
    };
 }
 
