@@ -1,4 +1,6 @@
-<center><canvas id=canvas width=1200 height=1200></canvas>
+<body style="margin:0;background:#1c1e1c">
+<center><canvas id=canvas width=1200 height=1200
+   style="width:min(100vw,100vh,960px);height:auto;background:radial-gradient(ellipse,#41413a,#1c1e1c)"></canvas>
 <script src=library.js></script>
 <script src=table.js></script>
 <script src=volumeMesh.js></script>
@@ -6,8 +8,9 @@
 <script>
 function Scene() {
 
-   let white = { ambient: [.2,.2,.2], diffuse: [.6,.6,.6], specular: [.1,.1,.1, 2] };
+   let material = { ambient: [.24,.24,.24], diffuse: [.65,.65,.65], specular: [.10,.10,.10, 14] };
 
+   // Each vertex stores a position, a normal, and texture coordinates.
    this.vertexSize = 8;
    this.vertexAttributes = {
       aPos: { size: 3, position: 0 },
@@ -18,7 +21,7 @@ function Scene() {
    this.vertexShader = `#version 300 es
    in  vec3 aPos, aNor;
    in  vec2 aUV;
-   out vec3 vApos, vPos, vNor, vCol;
+   out vec3 vApos, vPos, vNor, vCol, vShell;
    out vec2 vUV;
    uniform mat4 uMF, uMI;
 
@@ -32,26 +35,32 @@ function Scene() {
       vec4 pos = vec4(aPos, 1.);
       vec4 nor = vec4(aNor, 1.);
       vec4 col = vec4(1.);
+      vShell = vec3(0.);
 
       if (uNBlobs > 0) {
+         // Keep the shell coordinates and blend each blob's effect on this vertex.
+         vShell.xy = (uBI[0] * pos).xy;
          vec4 p = vec4(0.);
          vec4 n = vec4(0.);
          vec4 c = vec4(0.);
          for (int i = 0 ; i < NB ; i++) {
             if (i >= uNBlobs)
                break;
-            float bo = blob(uBO[i] * .5 * pos);
+            float bo = blob(uBO[i] * pos);
             if (bo > 0.) {
-               float bi = blob(uBI[i] * .5 * pos);
+               float bi = blob(uBI[i] * pos);
                float t = bo / (bo - bi);
                p += t * t * (uBM[i] * pos);
                n += t * t * (nor * uBN[i]);
                c += t * t * vec4(uBC[i], 1.);
+               if (i == 0)
+                  vShell.z = t * t;
             }
          }
          pos = p / p.w;
          nor = n / n.w;
          col = c / c.w;
+         vShell.z /= p.w;
       }
 
       pos = uMF * pos;
@@ -69,7 +78,7 @@ function Scene() {
    this.fragmentShader = `#version 300 es
    precision highp float;
 
-   in  vec3 vApos, vPos, vNor, vCol;
+   in  vec3 vApos, vPos, vNor, vCol, vShell;
    in  vec2 vUV;
    out vec4 fragColor;
    uniform vec3 uAmbient, uDiffuse;
@@ -77,7 +86,7 @@ function Scene() {
    uniform sampler2D uSampler[16];
    uniform int uTexture;
    uniform float uSheer;
-   vec3 La = vec3(-.7), Lb = vec3( .7);
+   vec3 La = normalize(vec3(-.7)), Lb = normalize(vec3(.7));
    vec3 W = vec3(0.,0.,-1.);
 
    void main() {
@@ -87,30 +96,39 @@ function Scene() {
       if (uTexture == 2) txtr = texture(uSampler[2], vUV);
       if (uTexture == 3) txtr = texture(uSampler[3], vUV);
 
-      float c = .5 + noise(100. * vApos);
+      // Draw the spiral in shell coordinates and fade it into the body.
+      float radius = length(vShell.xy);
+      float angle = atan(vShell.y, vShell.x);
+      float groove = smoothstep(.45, .92, cos(17. * radius - angle));
+      vec3 tint = vCol * (1. - .72 * groove * vShell.z * smoothstep(.03, .15, radius));
+      // Sample grain in the rest pose so it follows the moving skin.
+      float c = .65 + .6 * noise(70. * vApos);
 
       vec3 N = normalize(vNor);
       vec3 R = W - 2. * dot(W,N) * N;
-      vec3 color = vCol*uAmbient
-         + (c*vCol*uDiffuse*max(0.,dot(N,La)) + uSpecular.rgb*pow(max(0.,dot(R,La)),uSpecular.a))*.5
-         +  c*vCol*uDiffuse*max(0.,dot(N,Lb)) + uSpecular.rgb*pow(max(0.,dot(R,Lb)),uSpecular.a);
+      vec3 color = tint*uAmbient
+         + (c*tint*uDiffuse*max(0.,dot(N,La)) + uSpecular.rgb*pow(max(0.,dot(R,La)),uSpecular.a))*.5
+         +  c*tint*uDiffuse*max(0.,dot(N,Lb)) + uSpecular.rgb*pow(max(0.,dot(R,Lb)),uSpecular.a);
 
       fragColor = vec4(txtr.rgb * sqrt(color), 1. - txtr.r * uSheer);
    }`;
 
-   let BI = [], BO = [], BM = [], BN = [], BC = [];
+   let BI = [], BO = [], BM = [], BN = [];
    let blobsAnimate = (M, r=.5) => {
+      // Save the inner and outer ellipsoids from the first pose.
       if (BI.length == 0) {
          for (let n in M) {
             BI[n] = matrixInvert(M[n]);
             BO[n] = matrixInvert(growBlob(M[n], r));
          }
       }
+      // Map points from the first pose into each blob's current pose.
       for (let n in M) {
          BM[n] = mxm(M[n], BI[n]);
          BN[n] = matrixInvert(BM[n]);
       }
    }
+   // Extend each semiaxis by r around the same center.
    let growBlob = (I, r) => {
       let O = I.slice();
       for (let i = 0 ; i < 12 ; i += 4) {
@@ -119,6 +137,7 @@ function Scene() {
       }
       return O;
    }
+   // Sum the blob influences and put the skin where the result crosses zero.
    let blobs = (x,y,z) => {
       let S = p => 1 - p[0]*p[0] - p[1]*p[1] - p[2]*p[2];
       let p = [x,y,z];
@@ -134,55 +153,58 @@ function Scene() {
       return t;
    }
 
-   let startTime = Date.now() / 1000, blinkTime = 0, m = new Matrix();
+   let startTime = Date.now() / 1000, m = new Matrix();
+   let shell = [.57,.26,.09], foot = [.25,.34,.25], skin = [.32,.43,.30], eye = [.035,.035,.025];
 
    // RENDER ONE ANIMATION FRAME
 
+   // Extract the mesh once and reuse its vertices for each pose.
    let cache = {};
 
    this.update = () => {
 
       let time = Date.now() / 1000 - startTime;
 
-      let shoulderZ = .5 * Math.sin(time);
-      let shoulderY = .5 * Math.sin(2 * time);
-      let elbowZ    = Math.cos(time) - 1;
-      let wristZ    = .7 * (1 - Math.cos(4 * time));
-      let wristY    = .7 * Math.sin(6 * time);
-
-      let nb = 0, B = [[],[],[],[],[]];
+      let crawl = Math.sin(2.7 * time);
+      // Retract quickly, hold briefly, then ease the stalk back out.
+      let blinkTime = (time + 3) % 4.7;
+      let blink = Math.max(0, Math.min(1, blinkTime / .12, (.43 - blinkTime) / .23));
+      blink = blink * blink * (3 - 2 * blink);
+      let nb = 0, B = Array.from({length: 8}, () => []);
       m.identity()
-       .scale(1.4)
+       // Stretch the foot and let the shell's forward motion lag behind.
+       .push().move(-.145 + .024 * Math.sin(2.7 * time - .9), .095 + .018 * crawl, 0)
+              .turnZ(.05 * crawl).scale(.40,.39,.28).copyTo(B[nb++]).pop()
+       .push().move(-.11,-.29,0).scale(.57 + .045 * crawl,.105,.205).copyTo(B[nb++]).pop()
+       // Pitch the neck and carry the head and both eye stalks with it.
        .push()
-          .move(.3,0,0)
-          .turnZ(shoulderZ)
-          .turnY(shoulderY)
-          .move(-.15,0,0)
-          .push().scale(.15,.05,.06).copyTo(B[nb++]).pop()
-          .push()
-             .move(-.15,0,0)
-             .turnZ(elbowZ)
-             .move(-.06,0,0)
-             .push().scale(.16,.04,.04).copyTo(B[nb++]).pop()
-             .push()
-                .move(-.17,0,0)
-                .turnZ(wristZ)
-                .turnY(wristY)
-                .move(-.04,0,0)
-                .scale(.06,.03,.05).copyTo(B[nb++])
-             .pop()
-          .pop()
-       .pop();
-      blobsAnimate(B, .1);
+          .move(.25 + .04 * crawl,-.265,0)
+          .turnZ(.65 + .20 * crawl)
+          .push().move(.12,0,0).scale(.23,.105,.19).copyTo(B[nb++]).pop()
+          .move(.29,0,0)
+          .push().scale(.14,.13,.17).copyTo(B[nb++]).pop();
+      // Sway the stalks out of phase and retract only the nearer one.
+      for (let side of [-1,1]) {
+         let reach = side == 1 ? 1 - .56 * blink : 1;
+         m.push().move(.035,.08,.10 * side)
+                 .turnX(.42 * side).turnZ(-.77 + .17 * Math.sin(4 * time + side))
+                 .move(0,.12 * reach,0)
+                 .push().scale(.035,.165 * reach,.038).copyTo(B[nb++]).pop()
+                 .move(0,.143 * reach,0).scale(.043,.049,.043).copyTo(B[nb++]).pop();
+      }
+      m.pop();
+      blobsAnimate(B, .045);
 
+      // Upload the blob transforms and colors in the same order as B.
       setUniform('1i', 'uNBlobs', nb);
       setUniform('Matrix4fv', 'uBI', false, BI.flat());
       setUniform('Matrix4fv', 'uBO', false, BO.flat());
       setUniform('Matrix4fv', 'uBM', false, BM.flat());
       setUniform('Matrix4fv', 'uBN', false, BN.flat());
-      setUniform('3fv', 'uBC', [0,.5,1, 0,.5,1, 1,.5,.25]);
+      setUniform('3fv', 'uBC', [...shell, ...foot, ...skin, ...skin, ...skin, ...eye, ...skin, ...eye]);
 
-      m.push().draw(volumeMesh(blobs, 120, cache), white).pop();
+      // Draw from a fixed, slightly raised side view.
+      m.identity().turnX(.13).turnY(-.32).scale(1.22).draw(volumeMesh(blobs, 120, cache), material);
    }
 }
 
