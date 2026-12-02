@@ -9,20 +9,29 @@
 function Scene() {
 
    let material = { ambient: [.24,.24,.24], diffuse: [.65,.65,.65], specular: [.10,.10,.10, 14] };
+   let ground = { ambient: [.09,.087,.077], diffuse: [.18,.17,.15], specular: [0,0,0,1] };
 
-   // Each vertex stores a position, a normal, and texture coordinates.
+   // Build the flat ground from two triangles in the XZ plane.
+   let edge = 1.3, floorY = -.39;
+   let floor = new Float32Array([
+      -edge, floorY, -edge, 0,1,0, 0,0,
+      -edge, floorY,  edge, 0,1,0, 0,0,
+       edge, floorY,  edge, 0,1,0, 0,0,
+      -edge, floorY, -edge, 0,1,0, 0,0,
+       edge, floorY,  edge, 0,1,0, 0,0,
+       edge, floorY, -edge, 0,1,0, 0,0,
+   ]);
+
+   // Keep the eight-float mesh stride, including its two UV slots.
    this.vertexSize = 8;
    this.vertexAttributes = {
       aPos: { size: 3, position: 0 },
       aNor: { size: 3, position: 3 },
-      aUV:  { size: 2, position: 6 },
    };
 
    this.vertexShader = `#version 300 es
    in  vec3 aPos, aNor;
-   in  vec2 aUV;
-   out vec3 vApos, vPos, vNor, vCol, vShell;
-   out vec2 vUV;
+   out vec3 vApos, vNor, vCol, vShell;
    uniform mat4 uMF, uMI;
 
    const int NB = 32;
@@ -67,38 +76,25 @@ function Scene() {
       nor = nor * uMI;
 
       vApos = aPos;
-      vPos = pos.xyz;
-      vPos.z *= -1.;
       vNor = nor.xyz;
       vCol = col.xyz;
-      vUV = aUV;
-      gl_Position = vec4(vPos, 1.);
+      gl_Position = vec4(pos.xy, -pos.z, 1.);
    }`;
 
    this.fragmentShader = `#version 300 es
    precision highp float;
 
-   in  vec3 vApos, vPos, vNor, vCol, vShell;
-   in  vec2 vUV;
+   in  vec3 vApos, vNor, vCol, vShell;
    out vec4 fragColor;
    uniform vec3 uAmbient, uDiffuse;
    uniform vec4 uSpecular;
-   uniform sampler2D uSampler[16];
-   uniform int uTexture;
-   uniform float uSheer;
    vec3 La = normalize(vec3(-.7)), Lb = normalize(vec3(.7));
    vec3 W = vec3(0.,0.,-1.);
 
    void main() {
-      vec4 txtr = vec4(1.);
-      if (uTexture == 0) txtr = texture(uSampler[0], vUV);
-      if (uTexture == 1) txtr = texture(uSampler[1], vUV);
-      if (uTexture == 2) txtr = texture(uSampler[2], vUV);
-      if (uTexture == 3) txtr = texture(uSampler[3], vUV);
-
       // Draw the spiral in shell coordinates and fade it into the body.
       float radius = length(vShell.xy);
-      float angle = atan(vShell.y, vShell.x);
+      float angle = radius > .03 ? atan(vShell.y, vShell.x) : 0.;
       float groove = smoothstep(.45, .92, cos(17. * radius - angle));
       vec3 tint = vCol * (1. - .72 * groove * vShell.z * smoothstep(.03, .15, radius));
       // Sample grain in the rest pose so it follows the moving skin.
@@ -110,7 +106,7 @@ function Scene() {
          + (c*tint*uDiffuse*max(0.,dot(N,La)) + uSpecular.rgb*pow(max(0.,dot(R,La)),uSpecular.a))*.5
          +  c*tint*uDiffuse*max(0.,dot(N,Lb)) + uSpecular.rgb*pow(max(0.,dot(R,Lb)),uSpecular.a);
 
-      fragColor = vec4(txtr.rgb * sqrt(color), 1. - txtr.r * uSheer);
+      fragColor = vec4(sqrt(color), 1.);
    }`;
 
    let BI = [], BO = [], BM = [], BN = [];
@@ -165,7 +161,10 @@ function Scene() {
 
       let time = Date.now() / 1000 - startTime;
 
-      let crawl = Math.sin(2.7 * time);
+      // Vary the orbit speed in step with the foot's crawl cycle.
+      let phase = 2.7 * time;
+      let crawl = Math.sin(phase);
+      let orbit = phase / 5 + .14 * (1 - Math.cos(phase));
       // Retract quickly, hold briefly, then ease the stalk back out.
       let blinkTime = (time + 3) % 4.7;
       let blink = Math.max(0, Math.min(1, blinkTime / .12, (.43 - blinkTime) / .23));
@@ -173,7 +172,7 @@ function Scene() {
       let nb = 0, B = Array.from({length: 8}, () => []);
       m.identity()
        // Stretch the foot and let the shell's forward motion lag behind.
-       .push().move(-.145 + .024 * Math.sin(2.7 * time - .9), .095 + .018 * crawl, 0)
+       .push().move(-.145 + .024 * Math.sin(phase - .9), .095 + .018 * crawl, 0)
               .turnZ(.05 * crawl).scale(.40,.39,.28).copyTo(B[nb++]).pop()
        .push().move(-.11,-.29,0).scale(.57 + .045 * crawl,.105,.205).copyTo(B[nb++]).pop()
        // Pitch the neck and carry the head and both eye stalks with it.
@@ -183,7 +182,7 @@ function Scene() {
           .push().move(.12,0,0).scale(.23,.105,.19).copyTo(B[nb++]).pop()
           .move(.29,0,0)
           .push().scale(.14,.13,.17).copyTo(B[nb++]).pop();
-      // Sway the stalks out of phase and retract only the nearer one.
+      // Sway the stalks out of phase and retract one side.
       for (let side of [-1,1]) {
          let reach = side == 1 ? 1 - .56 * blink : 1;
          m.push().move(.035,.08,.10 * side)
@@ -195,6 +194,12 @@ function Scene() {
       m.pop();
       blobsAnimate(B, .045);
 
+      // Draw the static ground from the same raised view as the snail.
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      m.identity().move(0,.06,0).turnX(.62).turnY(-.21).scale(.61);
+      setUniform('1i', 'uNBlobs', 0);
+      m.draw(floor, ground);
+
       // Upload the blob transforms and colors in the same order as B.
       setUniform('1i', 'uNBlobs', nb);
       setUniform('Matrix4fv', 'uBI', false, BI.flat());
@@ -203,8 +208,9 @@ function Scene() {
       setUniform('Matrix4fv', 'uBN', false, BN.flat());
       setUniform('3fv', 'uBC', [...shell, ...foot, ...skin, ...skin, ...skin, ...eye, ...skin, ...eye]);
 
-      // Draw from a fixed, slightly raised side view.
-      m.identity().turnX(.13).turnY(-.32).scale(1.22).draw(volumeMesh(blobs, 120, cache), material);
+      // Carry the snail around the circle facing along its path.
+      m.move(.68 * Math.sin(orbit), 0, .68 * Math.cos(orbit)).turnY(orbit)
+       .draw(volumeMesh(blobs, 120, cache), material);
    }
 }
 
