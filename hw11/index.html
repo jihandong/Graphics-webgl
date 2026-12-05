@@ -1,527 +1,402 @@
-<hr color=white size=75><table><tr><td width=75></td><td>
-<font face=helvetica size=6>
-<center><big><b>
+<body bgcolor=#80a0ff><font face=helvetica>
 
-</b></big></center>
-<hr color=white size=50>
+<button onclick="resetPose()">RESET</button>
+<button onclick="targetBend = 1">FIST</button>
+<button onclick="holdSword()">SWORD</button>
+<button id="smashButton" disabled>SMASH(TODO)</button>
 
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Introduction to Splines</b><p>
-<blockquote>
-There are many reasons we might want to create
-smooth controllable curves in computer graphics.
-Perhaps we might want to create an organic shape,
-or animate something along a continuous path.
-<p>
-As you can see on the right, we can do this
-by breaking down our smooth curve into simpler
-pieces.
-<p>
-If we think of the spline curve as a path of motion,
-each of these pieces must match its neighbors in both
-position and rate, which means that for each
-coordinate x and y, we need four values:
-a position at both the start and the end,
-and a rate (or derivative) at both the start and the end.
-<p>
-The smallest order polynomial that can
-satisfy four constraints is a cubic.
-So we describe both the x and y coordinates of
-each piece using
-<i>parametric cubic</i> polynomials in parameter t:
-<blockquote>
-x = a<sub>x</sub>t<sup>3</sup> +
-    b<sub>x</sub>t<sup>2</sup> +
-    c<sub>x</sub>t + d<sub>x</sub>
-<p>
-y = a<sub>y</sub>t<sup>3</sup> +
-    b<sub>y</sub>t<sup>2</sup> +
-    c<sub>y</sub>t + d<sub>y</sub>
-</blockquote>
-where (a<sub>x</sub>, b<sub>x</sub>, c<sub>x</sub>, d<sub>x</sub>)
-and (a<sub>y</sub>, b<sub>y</sub>, c<sub>y</sub>, d<sub>y</sub>)
-are constant valued polynomial coefficients,
-and t varies from t = 0 to t = 1 along
-the curve.
-</blockquote>
-</td>
-<td width=50>&nbsp;</td><td width=300>
-<img src=imgs/spline.png width=400>
-</td>
-</tr></table>
+<center><canvas id=canvas width=800 height=800 style="background: linear-gradient(#80a0ff 0%, #c3d4ed 48%, #718876 49%, #455e50 100%)"></canvas>
 
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Cubic splines</b><p>
-<blockquote>
-Although it is technically true that
-cubic splines can be designed by tweaking
-their polynial coefficients, in practice
-that doesn't usually work out very well.
-<p>
-As you can see in the example on the right,
-there is no intuitive connection between
-the shape of a cubic polynomial and the values of its
-four coefficients --
-in this case 7.7, -11.7, 5.0 and -0.6, respectively,
-for the
-t<sup>3</sup>,
-t<sup>2</sup>, t and constant term.
-<p>
-For that reason, we need a better way to specify cubic spline curves.
-Rather than use
-t<sup>3</sup>,
-t<sup>2</sup>, t and 1 as our four <i>basis functions</i>,
-we can use four different basis functions that have
-a more intuitive geometric meaning.
-<p>
-In the following sections we will look at two
-different examples of such alternate basis functions.
-</blockquote>
-</td>
-<td width=50>&nbsp;</td><td width=300>
-<img src=imgs/cubic.png width=400>
-</td>
-</tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Hermite splines, part 1</b><p>
-<blockquote>
-We can choose four basis functions
-that give us independent control over the position
-at t = 0 and t = 1,
-as well as the rate of change
-at t = 0 and t = 1.
-This is called the <i>Hermite</i> basis,
-after the french mathematician who devised it.
-<p>
-If we want a curve with position A at t = 0,
-position B at t = 1,
-rate C at t = 0,
-and rate D at t = 1,
-we can use the four functions to the right
-to compute the cubic polynomial we are looking for.
-<p>
-</blockquote>
-</td>
-<td width=50>&nbsp;</td><td width=200><center>
-<font size=6>
-<b>Position</b><p>
-<img src=imgs/hermiteP0.png width=300><br>2t<sup>3</sup> - 3t<sup>2</sup> + 1<p>
-<img src=imgs/hermiteP1.png width=300><br>-2t<sup>3</sup> + 3t<sup>2</sup>
-</center></td>
-<td width=200><center>
-<font size=6>
-<b>Rate</b><p>
-<img src=imgs/hermiteR0.png width=300><br>t<sup>3</sup> - 2t<sup>2</sup> + t<p>
-<img src=imgs/hermiteR1.png width=300><br>t<sup>3</sup> - t<sup>2</sup>
-</center></td>
-</tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Hermite splines, part 2</b><p>
-<blockquote>
-Because these four hermite basis polynomials never change,
-and the cubic polynomial we want is just a weighted sum of those four polynomials,
-we can express this weighted sum as a multiplication of the weights
-by a matrix, which we call the <i>Hermite matrix</i>.
-<p>
-In other words, the expression:
-<blockquote>
-A (2t<sup>3</sup> - 3t<sup>2</sup> + 1) +
-B (-2t<sup>3</sup> + 3t<sup>2</sup>) +
-C (t<sup>3</sup> - 3t<sup>2</sup> + t) +
-D (t<sup>3</sup> - t<sup>2</sup>)
-</blockquote>
-can be expressed as a matrix vector product:
-<blockquote>
-<table><tr>
-<td>
-<font size=6>
-a<p>
-b<p>
-c<p>
-d
-</td>
-<td width=20></td>
-<td>
-<font size=6>
-=
-</td>
-<td width=20></td>
-<th><img src=imgs/Hermite.png width=300></th>
-<td width=10></td>
-<td>
-<font size=6>
-A<p>
-B<p>
-C<p>
-D
-</td>
-</tr></table>
-</blockquote>
-to convert positions and rates at the two ends into the desired cubic polynomial:
-<blockquote>
-at<sup>3</sup> + bt<sup>2</sup> + ct + d.
-</blockquote>
-</blockquote>
-</tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Bezier splines, part 1</b><p>
-<blockquote>
-Artists and designers often find it more convenient
-to create splines by moving points around, rather
-than needing to deal with derivatives.
-The <i>Bezier</i> spline enables designers
-of spline curves
-to work this way.
-<p>
-Bezier splines work by repeated linear interpolation.
-For example, the image to the right shows a simplified
-version of a Bezier spline, using three key points
-to specify a parametric quadratic spline.
-<p>
-Note that points along the curve are
-found as a linear interpolation of linear interpolations.
-We first find points along the edges AB and BC
-by linear interpolations (to get the points represented as blue dots):
-<blockquote>
-<font color=blue>(1-t) A + t B</font>
-<p>
-<font color=blue>(1-t) B + t C</font>
-</blockquote>
-and then we interpolate again (to get the point represented as a red dot):
-<blockquote>
-<font color=red>P = </font>
-(1-t) (
-<font color=blue>(1-t) A + t B</font>
-)
-<font color=red>+</font>
-t
-(
-<font color=blue>(1-t) B + t C</font>
-)
-</blockquote>
-If we multiply out all the terms, we get:
-<blockquote>
-A (1-t)<sup>2</sup> + 2 B (1-t) t + C t<sup>2</sup>
-</blockquote>
-Note that the weights of the coefficients (1 2 1) follow Pascal's triangle.
-</blockquote>
-</td>
-<td width=50>&nbsp;</td><td width=400>
-<img src=imgs/bezier2.png width=400>
-</td>
-</tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Bezier splines, part 2</b><p>
-<blockquote>
-Now it becomes easier to see what is going on with the full
-parametric cubic Bezier spline,
-which uses four key points:
-The basic set-up is a
-linear interpololation of
-linear interpolations of
-linear interpolations.
-<p>
-So we start with the points in blue:
-<blockquote>
-<font color=blue>P = </font>(1-t) A + t B
-<p>
-<font color=blue>Q = </font>(1-t) B + t C
-<p>
-<font color=blue>R = </font>(1-t) C + t D
-</blockquote>
-When the first and second terms are linearly interpolated,
-we get the two dots in violet:
-<blockquote>
-<font color=violet>S = </font>(1-t) <font color=blue>P</font> + t <font color=blue>Q</font>
-<p>
-<font color=violet>T = </font>(1-t) <font color=blue>Q</font> + t <font color=blue>R</font>
-</blockquote>
-Finally we linearly interpolate these two points:
-(1-t) <font color=violet>S</font> + t <font color=violet>T</font>
-<p>
-When we multiply everything out, writing the equation in terms of
-our original four key points A,B,C and D,
-the weights form the next level (1 3 3 1) of Pascal's triangle:
-<blockquote>
-A (1-t)<sup>3</sup> + 3 B (1-t)<sup>2</sup> t + 3 C (1-t) t<sup>2</sup> + D t<sup>3</sup>
-</blockquote>
-</blockquote>
-</td>
-<td width=50>&nbsp;</td><td width=400>
-<img src=imgs/bezier3.png width=400>
-</td>
-</tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Bezier splines, part 3</b><p>
-<blockquote>
-We can multiply out the terms of the above polynomial,
-and regroup by powers of t, to get:
-<blockquote>
-(-A + 3B - 3C + D) t<sup>3</sup> +
-(3A - 6B + 3C) t<sup>2</sup> +
-(-3A + 3B) t +
-D
-</blockquote>
-<p>
-This makes it easy to see that,
-as was the case for Hermite splines, the Bezier spline has a characteristic
-matrix, which 
-can be used to translate the above polynomial until the
-standard cubic polynomial, with coefficients, (a,b,c,d):
-<blockquote>
-<table><tr>
-<td>
-<font size=6>
-a<p>
-b<p>
-c<p>
-d
-</td>
-<td width=20></td>
-<td>
-<font size=6>
-=
-</td>
-<td width=20></td>
-<th><img src=imgs/Bezier.png width=300></th>
-<td width=10></td>
-<td>
-<font size=6>
-A<p>
-B<p>
-C<p>
-D
-</td>
-</tr></table>
-</blockquote>
-One powerful property of Bezier splines is that the
-direction between A and B determines the direction of the
-spline curve at t=0, and the
-direction between C and D determines the direction of the
-spline curve at t=1.
-<p>
-This makes it easy to match up splines end-to-end,
-so that the resulting composite curve has a continuous derivative.
-</blockquote>
-</td
-</tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Bsplines</b><p>
-<blockquote>
-
-<table><tr><td>
-<font size=6>
-The last kind of spline we will discuss is the Bspline,
-which is a <i>non-interpolating</i> spline.
-It produces very smooth splines, which do not pass (interpolate)
-through the user's key points, as shown to the right.
-<td><img src=imgs/Bspline1.png width=400>
-</table>
-
-<table><tr>
-<td><img src=imgs/Bspline2.png width=400>
-<td>
-<font size=6>
-The influence of each key point extends to
-four curved segments of the spline,
-as shown to the left.
-Because successive segments overlap,
-the result is a single smooth curve.
-</table>
-
-Each of the four parts of this curve is a cubic polynomial.
-Those polynomials are defined by:
-<p>
-<center>
-t<sup>3</sup>
-&nbsp; &nbsp; &nbsp; &nbsp;
--3t<sup>3</sup> + 3t<sup>2</sup> + 3t + 1
-&nbsp; &nbsp; &nbsp; &nbsp;
-3t<sup>3</sup> - 6t<sup>2</sup> + 4
-&nbsp; &nbsp; &nbsp; &nbsp;
--t<sup>3</sup> + 3t<sup>2</sup> - 3t + 1
-</center>
-<p>
-<table><tr>
-<td valign=top>
-<font size=6>
-The Bspline characteristic matrix is therefore:
-<td>
-<blockquote>
-<table><tr>
-<td>
-<font size=6>
-a<p>
-b<p>
-c<p>
-d
-</td>
-<td>
-<font size=6> &nbsp;&nbsp;=&nbsp;&nbsp;1/6&nbsp;
-</td>
-<th><img src=imgs/Bspline3.png width=300></th>
-<td width=10></td>
-<td>
-<font size=6>
-A<p>
-B<p>
-C<p>
-D
-</td>
-</tr></table>
-</blockquote>
-</blockquote>
-</td
-</tr></table>
-
-<hr color=white size=601>
-
-</font>
-</td><td width=75>&nbsp;</td></tr></table>
-
-<hr color=white size=601>
-
-<table><tr>
-<td width=70%>
-<font face=helvetica size=6>
-<p><b>Varying Bspline key values</b><p>
-<blockquote>
-
-<table><tr>
-
-<td valign=top>
-<font size=6>
-
-This is an interactive version
-of the Bspline, so that you can
-see for yourself how varying the
-value at different key points can change
-nearby values.
-
-<p>
-
-<b><i>Instructions:</i></b>
-Drag your mouse up or down near one of the
-four colored bars.
-
-<p>
-
-The four thin colored curves show the contribution
-that each nearby key makes to the central segment.
-The thick black curve (the sum of the four colored curves)
-is the resulting Bspline within that central segment.
-
-<td width=100>
-
-<td>
-
-<canvas id=bspline width=800 height=500>
-
-</table>
-
+<script src=library.js></script>
+<script src=shape.js></script>
+<script src=webgl3.js></script>
 <script>
-let w = bspline.width, h = bspline.height, isMouseDown;
 
-bspline.addEventListener('mousedown', e => isMouseDown = true);
-bspline.addEventListener('mouseup'  , e => isMouseDown = false);
-bspline.addEventListener('mousemove', e => {
-   if (isMouseDown) {
-      let r = bspline.getBoundingClientRect();
-      let x = e.clientX - r.left;
-      let y = e.clientY - r.top;
-      let k = nk * (x-5) / (w-10) >> 0;
-      if (k >= 0 && k < nk)
-         key[k] = (h - y) / h;
-      draw();
-   }
-});
+// Buttons set the destination; update() gradually moves toward it.
+let targetBend = .5;
+let holdingSword = false;
+let drawStart = null;
+let action = '';
+let actionStart = 0;
 
-let key = [.4, .5, .4, .5], nk = key.length;
-let color = '#ff0000,#ff8000,#00e000,#0080ff'.split(',');
-
-let evalBspline = (t, a, b, c, d) =>
-    a * (-1 * t*t*t + 3 * t*t - 3 * t + 1) / 6 +
-    b * ( 3 * t*t*t - 6 * t*t         + 4) / 6 +
-    c * (-3 * t*t*t + 3 * t*t + 3 * t + 1) / 6 +
-    d * ( 1 * t*t*t                      ) / 6 ;
-
-let draw = () => {
-   let X = t => 5 + (w-10) * t / (nk-1);
-   let Y = y => h - h * y;
-
-   let ctx = bspline.getContext('2d');
-   ctx.fillStyle = '#f0f8ff';
-   ctx.fillRect(0,0,w,h);
-
-   for (let k = 0 ; k < nk ; k++) {
-      ctx.fillStyle = '#d0d8e0';
-      ctx.fillRect(X(k)-5, 0, 10, h);
-      ctx.fillStyle = color[k];
-      ctx.fillRect(X(k)-5, Y(key[k]), 10, h);
-
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = color[k];
-      ctx.beginPath();
-      for (let t = 0 ; t < 4 ; t += .01) {
-	 let K = [0,0,0,0];
-	 K[3-(t>>0)] = key[k];
-         let y = evalBspline(t % 1, K[0],K[1],K[2],K[3]);
-	 ctx[t==0 ? 'moveTo' : 'lineTo'](X(k+t-2), Y(y));
-      }
-      ctx.stroke();
-   }
-
-   ctx.lineWidth = 6;
-   ctx.strokeStyle = 'black';
-   ctx.beginPath();
-   for (let t = 0 ; t < 1 ; t += .01) {
-      let y = evalBspline(t, key[0], key[1], key[2], key[3]);
-      ctx[t==0 ? 'moveTo' : 'lineTo'](X(t+1), Y(y));
-   }
-   ctx.stroke();
+function holdSword() {
+   if (!holdingSword && drawStart === null)
+      drawStart = Date.now() / 1000;
 }
-draw();
 
+function startAction(name) {
+   if (holdingSword) {
+      action = name;
+      actionStart = Date.now() / 1000;
+   }
+}
+
+function resetPose() {
+   targetBend = .5;
+   holdingSword = false;
+   drawStart = null;
+   action = '';
+}
+
+function Scene() {
+
+   // PHONG PARAMETERS OF SOME COMMON MATERIALS
+
+   let gold = { ambient: [.3, .2, .0], diffuse: [.15, .1, 0], specular: [.3, .2, .0, 10] };
+   let silver = { ambient: [.2, .2, .2], diffuse: [.1, .1, .1], specular: [.2, .2, .2, 10] };
+   let redPlastic = { ambient: [.2, .0, .0], diffuse: [.6, .0, .0], specular: [.1, .1, .1, 10] };
+   let bluePlastic = { ambient: [.0, .0, .2], diffuse: [.0, .0, .6], specular: [.1, .1, .1, 10] };
+   let pinkPlastic = { ambient: [.2, .1, .1], diffuse: [.6, .3, .3], specular: [.1, .1, .1, 10] };
+   let black = { ambient: [.0, .0, .0], diffuse: [.0, .0, .0], specular: [.0, .0, .0, 10] };
+
+   // DEFINE VERTEX MAP, VERTEX SHADER AND FRAGMENT SHADER FOR THIS SCENE
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV: { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+   void main() {
+      vec4 pos = uMF * vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.) * uMI;
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vUV = aUV;
+      // Preserve perspective W and clip just in front of the head-level camera.
+      gl_Position = vec4(pos.xy, pos.w - .1, pos.w);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+
+   vec3 La = vec3(-.7);                     // LIGHT SOURCE DIRECTIONS
+   vec3 Lb = vec3( .7);
+
+   vec3 W = vec3(0.,0.,-1.);                // DIRECTION FROM CAMERA INTO THE SCREEN
+
+   void main() {
+      vec3 N = normalize(vNor);             // PHONG SHADING FROM TWO LIGHT SOURCES
+      vec3 R = 2. * dot(W,N) * N - W;
+      vec3 color = uAmbient
+         + uDiffuse * max(0.,dot(N,La)) + uSpecular.rgb * pow(max(0.,dot(R,La)), uSpecular.a)
+         + uDiffuse * max(0.,dot(N,Lb)) + uSpecular.rgb * pow(max(0.,dot(R,Lb)), uSpecular.a);
+      fragColor = vec4(sqrt(color),1.);
+   }`;
+
+   let m = new Matrix();
+   let sphere = Shape.sphere(16, 8);
+   let cylinder = Shape.cylinder(16);
+   let cube = Shape.cube();
+   let skin = { ambient: [.22, .12, .09], diffuse: [.55, .32, .24], specular: [.15, .12, .1, 15] };
+   let glove = { ambient: [.045, .016, .007], diffuse: [.11, .035, .012], specular: [.035, .022, .012, 12] };
+   let bend = .5;
+   let swordBend = .5;
+   let previousTime = Date.now() / 1000;
+   let startTime = previousTime;
+   let drawElapsed = 0; // Seconds since the draw started.
+   let drawAmount = 0;  // Smoothed progress from grip to ready pose.
+
+   // Shared arm dimensions and rest pose.
+   const upperLength = .36, lowerLength = .30;
+   const shoulderYaw = .55, shoulderPitch = -1.9;
+   const forearmYaw = .35, forearmPitch = -.8;
+   const shoulder = [.32, -.32, 0];
+   const upper = [-Math.sin(shoulderYaw) * Math.cos(shoulderPitch),
+                   Math.cos(shoulderYaw) * Math.cos(shoulderPitch),
+                   Math.sin(shoulderPitch)].map(v => v * upperLength); // Shoulder-to-elbow vector.
+   const lower = [-Math.sin(forearmYaw) * Math.cos(forearmPitch),
+                   Math.cos(forearmYaw) * Math.cos(forearmPitch),
+                   Math.sin(forearmPitch)].map(v => v * lowerLength); // Elbow-to-wrist vector.
+   const rest = upper.map((v, i) => v + lower[i]); // Rest wrist relative to shoulder.
+   const grip = [-.10 - shoulder[0], -.68 - shoulder[1], -.28]; // Grip wrist relative to shoulder.
+
+   // Choose one fixed noise offset per axix based on uniform.
+   const noiseX = Math.random() * 100;
+   const noiseY = Math.random() * 100;
+   const noiseZ = Math.random() * 100;
+
+   // A cylinder is along its local z axis. Rotate it to make a segment along y.
+   // The extra push/pop keeps the scale from affecting the next joint.
+   function segment(length, radius, material) {
+      m.push();
+      m.move(0, length / 2, 0);
+      m.turnX(Math.PI / 2);
+      m.scale(radius, radius, length / 2);
+      draw(cylinder, material, m);
+      m.pop();
+      m.move(0, length, 0);
+   }
+
+   function joint(radius, material = glove) {
+      m.push();
+      m.scale(radius, radius, radius);
+      draw(sphere, material, m);
+      m.pop();
+   }
+
+   function finger(x, length, radius, bend, spread) {
+      m.push();
+      m.move(x, .155, 0);
+      m.turnZ(spread);
+      let lengths = [length * .43, length * .33, length * .24];
+      let angles = [1.2, 1.35, 1.0];
+      for (let i = 0; i < 3; i++) {
+         m.turnX(bend * angles[i]);
+
+         // The last segment is exposed by the fingerless glove.
+         let material = i == 2 ? skin : glove;
+         joint(radius * (1 - i * .12), material);
+         segment(lengths[i], radius * (1 - i * .12), material);
+      }
+      joint(radius * .76, skin);
+      m.pop();
+   }
+
+   function sword() {
+      m.push();
+      // Place the grip across the palm, inside the curled fingers.
+      m.move(-.105, .10, .085);
+      m.turnZ(-Math.PI / 2);
+      m.turnY(-.21);
+
+      // Handle.
+      segment(.32, .027, black);
+
+      // Guard.
+      m.push();
+      m.scale(.135, .015, .025);
+      draw(cube, gold, m);
+      m.pop();
+
+      // Blade.
+      let bladeHalfLength = .559 * 1.6;
+      m.push();
+      m.move(0, bladeHalfLength, 0);
+      m.scale(.06, bladeHalfLength, .012);
+      draw(cube, silver, m);
+      m.pop();
+
+      // A rotated square gives the blade a 90-degree point.
+      m.push();
+      m.move(0, 2 * bladeHalfLength, 0);
+      m.turnZ(Math.PI / 4);
+      m.scale(.06 / Math.sqrt(2), .06 / Math.sqrt(2), .012);
+      draw(cube, silver, m);
+      m.pop();
+      m.pop();
+   }
+
+   // Solve the two arm segments for a wrist target relative to the shoulder.
+   function elbowIK(target, aim) {
+      let dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+      let cc = dot(target, target); // Squared shoulder-to-wrist distance.
+      let x = (1 + (upperLength ** 2 - lowerLength ** 2) / cc) / 2; // Elbow's position along target.
+      let projection = dot(target, aim) / cc; // Aim component along target.
+      let perpendicular = aim.map((v, i) => v - projection * target[i]); // Elbow bend direction.
+      let y = Math.sqrt(Math.max(0, upperLength ** 2 - cc * x * x) / dot(perpendicular, perpendicular)); // Bend offset scale.
+      return target.map((v, i) => x * v + y * perpendicular[i]);
+   }
+
+   // Draw the right arm along the reach and draw trajectory.
+   function drawingArm(bend, sway) {
+      let reach = Math.min(1, drawElapsed / .65); // Progress toward the grip.
+      reach = reach * reach * (3 - 2 * reach);
+      let amount = drawElapsed < .65 ? reach : 1 - drawAmount; // 0 at rest, 1 at grip.
+      let target = rest.map((v, i) => v + (grip[i] - v) * amount); // Wrist relative to shoulder.
+
+      // Add the existing noise smoothly during the draw.
+      if (holdingSword) {
+         target = target.map((v, i) => v + 6 * sway[i] * Math.sin(Math.PI * drawAmount));
+         let distance = Math.hypot(...target);
+         let maxReach = upperLength + lowerLength - .001;
+         if (distance > maxReach)
+            target = target.map(v => v * maxReach / distance);
+      }
+      let elbow = elbowIK(target, upper); // Elbow relative to shoulder.
+
+      // Position the shoulder.
+      m.push();
+      m.move(shoulder);
+      joint(.085, skin);
+
+      // Aim the upper arm at the elbow, then restore the shoulder frame.
+      m.push();
+      m.turnZ(Math.atan2(-elbow[0], elbow[1]));
+      m.turnX(Math.atan2(elbow[2], Math.hypot(elbow[0], elbow[1])));
+      segment(upperLength, .075, skin);
+      m.pop();
+
+      // Position the elbow and find the direction to the wrist.
+      m.move(elbow);
+      joint(.07, skin);
+      let forearm = target.map((v, i) => v - elbow[i]);
+
+      // Aim the forearm at the wrist; the hand inherits its orientation.
+      m.turnZ(Math.atan2(-forearm[0], forearm[1]));
+      m.turnX(Math.atan2(forearm[2], Math.hypot(forearm[0], forearm[1])));
+      segment(lowerLength, .06, skin);
+      hand(1, bend);
+      m.pop();
+   }
+
+   function arm(side, bend, motion) {
+      m.push();
+
+      // Shoulders sit below the head-level view and behind the hands (+Z).
+      m.move(side * shoulder[0], shoulder[1], shoulder[2]);
+      m.turnZ(side * shoulderYaw);
+      m.turnX(shoulderPitch);
+      joint(.085, skin);
+      segment(upperLength, .075, skin);
+
+      // Elbows open outward; the forearms angle inward and forward toward the hands.
+      joint(.07, skin);
+      m.turnX(-shoulderPitch);
+      m.turnZ(side * (forearmYaw - shoulderYaw));
+      m.turnX(forearmPitch);
+      if (side == 1 && action == 'smash')
+         m.turnX(.8 * motion);
+
+      // Forearm: carry the wrist, hand, and held sword to its endpoint.
+      segment(lowerLength, .06, skin);
+      hand(side, bend);
+      m.pop();
+   }
+
+   function hand(side, bend) {
+      m.push();
+
+      // Turn the palms partly toward each other instead of facing downward.
+      joint(.06, skin);
+      m.turnY(side * 13 * Math.PI / 12);
+      m.turnX(-.45);
+
+      // Rotate the grip and the entire hand together to aim the sword upward.
+      if (side == 1 && holdingSword)
+         m.turnZ(1.15);
+
+      // Palm:
+      m.push();
+      m.move(0, .075, 0);
+      m.scale(.115, .105, .038);
+      draw(sphere, glove, m);
+      m.pop();
+
+      // Index finger.
+      finger(side * .085, .18, .020, bend, side * .08);
+
+      // Middle finger.
+      finger(side * .029, .21, .022, bend, side * .025);
+
+      // Ring finger.
+      finger(-side * .029, .20, .022, bend, -side * .025);
+
+      // Little finger.
+      finger(-side * .085, .16, .020, bend, -side * .08);
+
+      // Thumb: two segments extending from the side of the palm.
+      m.push();
+      m.move(side * .105, .055, .005);
+      if (side == 1 && holdingSword) {
+         // Curl the thumb inward and around the grip toward the index finger.
+         m.turnZ(.35);
+         m.turnX(bend * 1.6);
+      } else {
+         // Fold the thumb across the palm as the hand closes into a fist.
+         let fist = Math.max(0, (bend - .5) * 2);
+         m.turnZ(side * (-.85 + 1.95 * fist));
+         m.turnY(side * bend * (.55 - .4 * fist));
+         m.turnX(bend * .55);
+      }
+      joint(.027);
+      segment(.075, .025, glove);
+      m.turnX(bend * (side == 1 && holdingSword ? -1 : 1));
+      joint(.022, skin);
+      segment(.055, .021, skin);
+      joint(.020, skin);
+      m.pop();
+
+      // The right hand carries the sword, so it inherits the wrist motion.
+      if (side == 1 && holdingSword)
+         sword();
+      m.pop();
+   }
+
+   this.update = () => {
+      // Update frame timing, limiting the step after a long pause.
+      let time = Date.now() / 1000;
+      let dt = Math.min(time - previousTime, .1);
+      let t = time - startTime;
+      previousTime = time;
+
+      // Reach for the grip, then draw the sword into the ready pose.
+      if (drawStart !== null) {
+         drawElapsed = time - drawStart;
+         holdingSword = drawElapsed >= .65;
+         let progress = Math.min(1, Math.max(0, (drawElapsed - 1.5) / 1.35));
+         drawAmount = progress * progress * (3 - 2 * progress);
+         if (progress === 1) {
+            drawStart = null;
+         }
+      }
+
+      // Move both hands' finger curls toward their targets at a fixed speed.
+      let step = dt * .6;
+      bend += Math.max(-step, Math.min(step, targetBend - bend));
+      let rightTarget = holdingSword ? 1 : targetBend;
+      swordBend += Math.max(-step, Math.min(step, rightTarget - swordBend));
+
+      // Animate the existing smash motion.
+      let progress = time - actionStart;
+      if (action && progress >= 1)
+         action = '';
+      let motion = action ? Math.sin(Math.PI * progress) : 0;
+
+      // Breathe every four seconds, with a small, slow drift on each axis.
+      let phase = 2 * Math.PI * t / 4;
+      let driftTime = t * .35;
+      let driftX = .015 * noise(driftTime, noiseX, .5);
+      let driftY = .006 * noise(driftTime, noiseY, .5);
+      let driftZ = .006 * noise(driftTime, noiseZ, .5);
+      let swayY = .014 * Math.sin(phase) + driftY;
+      let swayZ = .010 * Math.sin(phase + Math.PI / 3) + driftZ;
+
+      // Clear the previous frame's color and depth.
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // Place the eye at the model origin, looking forward along -Z.
+      m.identity();
+      m.perspective(.65);
+      m.move(0, 0, .65);
+      m.scale(.85);
+      m.move(driftX, swayY, swayZ);
+
+      // Draw both arm chains; the right hand carries the sword and smash motion.
+      arm(-1, bend, 0);
+      if (drawStart !== null)
+         drawingArm(swordBend, [driftX, driftY, driftZ]);
+      else
+         arm(1, swordBend, motion);
+   };
+
+}
+
+gl_start(canvas, new Scene());
 </script>
 
-</blockquote>
-
-</table>
-
-<hr color=white size=601>
