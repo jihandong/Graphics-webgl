@@ -24,8 +24,10 @@ let Shape = {
       return new Float32Array(vertices.flat());
    },
 
-   cylinder: n => {
+   // NOTE: conical frustum now, but seems not very obvious
+   cylinder: (n, endRadius = 1) => {
       let vertices = [];
+      const slope = (endRadius - 1) / 2;
       for (let i = 0;i < n;i++) {
          let u0 = i / n;
          let u1 = (i + 1) / n;
@@ -34,11 +36,17 @@ let Shape = {
          let x1 = Math.cos(2 * Math.PI * u1);
          let y1 = Math.sin(2 * Math.PI * u1);
          vertices.push(
-            x0, y0, -1, x0, y0, 0, u0, 0, x0, y0, 1, x0, y0, 0, u0, 1, x1, y1, 1, x1, y1, 0, u1, 1,
-            x1, y1, -1, x1, y1, 0, u1, 0, x0, y0, -1, x0, y0, 0, u0, 0, x1, y1, 1, x1, y1, 0, u1, 1,
+            endRadius * x0, endRadius * y0, -1, x0, y0, slope, u0, 0,
+            x0, y0, 1, x0, y0, slope, u0, 1,
+            x1, y1, 1, x1, y1, slope, u1, 1,
+            endRadius * x1, endRadius * y1, -1, x1, y1, slope, u1, 0,
+            endRadius * x0, endRadius * y0, -1, x0, y0, slope, u0, 0,
+            x1, y1, 1, x1, y1, slope, u1, 1,
 
             x0, y0, 1, 0, 0, 1, 0, 1, x1, y1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1,
-            x0, y0, -1, 0, 0, -1, 0, 0, x1, y1, -1, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, -1, 0, 0,
+            endRadius * x0, endRadius * y0, -1, 0, 0, -1, 0, 0,
+            endRadius * x1, endRadius * y1, -1, 0, 0, -1, 0, 0,
+            0, 0, -1, 0, 0, -1, 0, 0,
          );
       }
       return new Float32Array(vertices);

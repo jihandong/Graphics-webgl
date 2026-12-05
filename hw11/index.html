@@ -3,7 +3,6 @@
 <button onclick="resetPose()">RESET</button>
 <button onclick="targetBend = 1">FIST</button>
 <button onclick="holdSword()">SWORD</button>
-<button id="smashButton" disabled>SMASH(TODO)</button>
 
 <center><canvas id=canvas width=800 height=800 style="background: linear-gradient(#80a0ff 0%, #c3d4ed 48%, #718876 49%, #455e50 100%)"></canvas>
 
@@ -12,30 +11,24 @@
 <script src=webgl3.js></script>
 <script>
 
-// Buttons set the destination; update() gradually moves toward it.
-let targetBend = .5;
-let holdingSword = false;
+let targetBend = .42;
 let drawStart = null;
-let action = '';
-let actionStart = 0;
 
 function holdSword() {
-   if (!holdingSword && drawStart === null)
+   if (drawStart === null)
       drawStart = Date.now() / 1000;
 }
 
-function startAction(name) {
-   if (holdingSword) {
-      action = name;
-      actionStart = Date.now() / 1000;
-   }
+function resetPose() {
+   targetBend = .42;
+   drawStart = null;
 }
 
-function resetPose() {
-   targetBend = .5;
-   holdingSword = false;
-   drawStart = null;
-   action = '';
+// XXX: Shall we try other things?
+function evalHermite(t, a, b, da, db) {
+   const t2 = t * t, t3 = t2 * t;
+   return a * (2 * t3 - 3 * t2 + 1) + b * (-2 * t3 + 3 * t2) +
+          da * (t3 - 2 * t2 + t) + db * (t3 - t2);
 }
 
 function Scene() {
@@ -101,43 +94,62 @@ function Scene() {
    let m = new Matrix();
    let sphere = Shape.sphere(16, 8);
    let cylinder = Shape.cylinder(16);
+   const upperArmMesh = Shape.cylinder(16, .84);
+   const forearmMesh = Shape.cylinder(16, .68);
    let cube = Shape.cube();
-   let skin = { ambient: [.22, .12, .09], diffuse: [.55, .32, .24], specular: [.15, .12, .1, 15] };
+   let skin = { ambient: [.22, .12, .09], diffuse: [.55, .32, .24], specular: [.065, .05, .04, 20] };
    let glove = { ambient: [.045, .016, .007], diffuse: [.11, .035, .012], specular: [.035, .022, .012, 12] };
-   let bend = .5;
-   let swordBend = .5;
+   let bend = targetBend;
    let previousTime = Date.now() / 1000;
    let startTime = previousTime;
-   let drawElapsed = 0; // Seconds since the draw started.
-   let drawAmount = 0;  // Smoothed progress from grip to ready pose.
 
-   // Shared arm dimensions and rest pose.
+   // Positions are relative to the shoulder, with the elbow biased outward and down.
    const upperLength = .36, lowerLength = .30;
-   const shoulderYaw = .55, shoulderPitch = -1.9;
-   const forearmYaw = .35, forearmPitch = -.8;
    const shoulder = [.32, -.32, 0];
-   const upper = [-Math.sin(shoulderYaw) * Math.cos(shoulderPitch),
-                   Math.cos(shoulderYaw) * Math.cos(shoulderPitch),
-                   Math.sin(shoulderPitch)].map(v => v * upperLength); // Shoulder-to-elbow vector.
-   const lower = [-Math.sin(forearmYaw) * Math.cos(forearmPitch),
-                   Math.cos(forearmYaw) * Math.cos(forearmPitch),
-                   Math.sin(forearmPitch)].map(v => v * lowerLength); // Elbow-to-wrist vector.
-   const rest = upper.map((v, i) => v + lower[i]); // Rest wrist relative to shoulder.
-   const grip = [-.10 - shoulder[0], -.68 - shoulder[1], -.28]; // Grip wrist relative to shoulder.
+   const elbowAim = [.28, -.35, -.12];
+   const leftRest = [.06, -.185, -.47];
 
-   // Choose one fixed noise offset per axix based on uniform.
+   // Rest, contact, lift, and ready poses. Linear and angular velocities are per second.
+   const drawKeys = [
+      { time: 0,    wrist: [.10, -.12, -.47], velocity: [0, 0, 0],          twist: 0,    twistRate: 0,  grip: 0,   leftDrop: 0 },
+      { time: .48,  wrist: [.14, -.37, -.35], velocity: [0, 0, 0],          twist: .18,  twistRate: 0,  grip: .80, leftDrop: .21 },
+      { time: .88,  wrist: [.22, -.20, -.47], velocity: [-.04, .23, -.15], twist: .95,  twistRate: 1,  grip: 1,   leftDrop: .17 },
+      { time: 1.43, wrist: [.15, -.14, -.55], velocity: [0, 0, 0],          twist: 1.23, twistRate: 0,  grip: 1,   leftDrop: .025 },
+   ];
+
+   function sampleDraw(elapsed) {
+      if (elapsed <= 0)
+         return drawKeys[0];
+      const next = drawKeys.findIndex(key => key.time > elapsed);
+      if (next < 0)
+         return drawKeys[drawKeys.length - 1];
+
+      const a = drawKeys[next - 1], b = drawKeys[next];
+      const duration = b.time - a.time;
+      const t = (elapsed - a.time) / duration;
+      // Convert each shared velocity to the segment's local parameter.
+      return {
+         wrist: a.wrist.map((value, i) => evalHermite(t, value, b.wrist[i],
+                                                     a.velocity[i] * duration, b.velocity[i] * duration)),
+         twist: evalHermite(t, a.twist, b.twist, a.twistRate * duration, b.twistRate * duration),
+         grip: evalHermite(t, a.grip, b.grip, 0, 0),
+         leftDrop: evalHermite(t, a.leftDrop, b.leftDrop, 0, 0),
+      };
+   }
+
+   // Choose one fixed noise offset per axis.
    const noiseX = Math.random() * 100;
    const noiseY = Math.random() * 100;
    const noiseZ = Math.random() * 100;
 
    // A cylinder is along its local z axis. Rotate it to make a segment along y.
    // The extra push/pop keeps the scale from affecting the next joint.
-   function segment(length, radius, material) {
+   function segment(length, radius, material, mesh = cylinder) {
       m.push();
       m.move(0, length / 2, 0);
       m.turnX(Math.PI / 2);
       m.scale(radius, radius, length / 2);
-      draw(cylinder, material, m);
+      draw(mesh, material, m);
       m.pop();
       m.move(0, length, 0);
    }
@@ -170,21 +182,21 @@ function Scene() {
    function sword() {
       m.push();
       // Place the grip across the palm, inside the curled fingers.
-      m.move(-.105, .10, .085);
+      m.move(-.108, .132, .076);
       m.turnZ(-Math.PI / 2);
-      m.turnY(-.21);
+      m.turnY(.45);
 
       // Handle.
-      segment(.32, .027, black);
+      segment(.265, .024, black);
 
       // Guard.
       m.push();
-      m.scale(.135, .015, .025);
+      m.scale(.115, .015, .025);
       draw(cube, gold, m);
       m.pop();
 
       // Blade.
-      let bladeHalfLength = .559 * 1.6;
+      const bladeHalfLength = .72;
       m.push();
       m.move(0, bladeHalfLength, 0);
       m.scale(.06, bladeHalfLength, .012);
@@ -212,128 +224,83 @@ function Scene() {
       return target.map((v, i) => x * v + y * perpendicular[i]);
    }
 
-   // Draw the right arm along the reach and draw trajectory.
-   function drawingArm(bend, sway) {
-      let reach = Math.min(1, drawElapsed / .65); // Progress toward the grip.
-      reach = reach * reach * (3 - 2 * reach);
-      let amount = drawElapsed < .65 ? reach : 1 - drawAmount; // 0 at rest, 1 at grip.
-      let target = rest.map((v, i) => v + (grip[i] - v) * amount); // Wrist relative to shoulder.
+   function aimBone(side, vector) {
+      // Keep the bone's sideways axis stable as the arm points toward the camera.
+      m.turnX(Math.atan2(vector[2], vector[1]));
+      m.turnZ(Math.atan2(-side * vector[0], Math.hypot(vector[1], vector[2])));
+   }
 
-      // Add the existing noise smoothly during the draw.
-      if (holdingSword) {
-         target = target.map((v, i) => v + 6 * sway[i] * Math.sin(Math.PI * drawAmount));
-         let distance = Math.hypot(...target);
-         let maxReach = upperLength + lowerLength - .001;
-         if (distance > maxReach)
-            target = target.map(v => v * maxReach / distance);
-      }
-      let elbow = elbowIK(target, upper); // Elbow relative to shoulder.
+   function orientPalm(side, twist) {
+      m.turnY(side * 2.85 + twist);
+      m.turnX(-.18);
+      m.turnZ(side * .28);
+   }
+
+   // Draw either arm in the same shoulder-relative frame.
+   function arm(side, bend, target, twist = 0, grip = 0) {
+      const elbow = elbowIK(target, elbowAim);
 
       // Position the shoulder.
       m.push();
-      m.move(shoulder);
+      m.move(side * shoulder[0], shoulder[1], shoulder[2]);
       joint(.085, skin);
 
       // Aim the upper arm at the elbow, then restore the shoulder frame.
       m.push();
-      m.turnZ(Math.atan2(-elbow[0], elbow[1]));
-      m.turnX(Math.atan2(elbow[2], Math.hypot(elbow[0], elbow[1])));
-      segment(upperLength, .075, skin);
+      aimBone(side, elbow);
+      segment(upperLength, .080, skin, upperArmMesh);
       m.pop();
 
       // Position the elbow and find the direction to the wrist.
-      m.move(elbow);
-      joint(.07, skin);
-      let forearm = target.map((v, i) => v - elbow[i]);
-
-      // Aim the forearm at the wrist; the hand inherits its orientation.
-      m.turnZ(Math.atan2(-forearm[0], forearm[1]));
-      m.turnX(Math.atan2(forearm[2], Math.hypot(forearm[0], forearm[1])));
-      segment(lowerLength, .06, skin);
-      hand(1, bend);
+      m.move(side * elbow[0], elbow[1], elbow[2]);
+      joint(.067, skin);
+      aimBone(side, target.map((v, i) => v - elbow[i]));
+      segment(lowerLength, .069, skin, forearmMesh);
+      hand(side, bend, twist, grip);
       m.pop();
    }
 
-   function arm(side, bend, motion) {
+   function hand(side, bend, twist, grip) {
       m.push();
 
-      // Shoulders sit below the head-level view and behind the hands (+Z).
-      m.move(side * shoulder[0], shoulder[1], shoulder[2]);
-      m.turnZ(side * shoulderYaw);
-      m.turnX(shoulderPitch);
-      joint(.085, skin);
-      segment(upperLength, .075, skin);
-
-      // Elbows open outward; the forearms angle inward and forward toward the hands.
-      joint(.07, skin);
-      m.turnX(-shoulderPitch);
-      m.turnZ(side * (forearmYaw - shoulderYaw));
-      m.turnX(forearmPitch);
-      if (side == 1 && action == 'smash')
-         m.turnX(.8 * motion);
-
-      // Forearm: carry the wrist, hand, and held sword to its endpoint.
-      segment(lowerLength, .06, skin);
-      hand(side, bend);
-      m.pop();
-   }
-
-   function hand(side, bend) {
-      m.push();
-
-      // Turn the palms partly toward each other instead of facing downward.
-      joint(.06, skin);
-      m.turnY(side * 13 * Math.PI / 12);
-      m.turnX(-.45);
-
-      // Rotate the grip and the entire hand together to aim the sword upward.
-      if (side == 1 && holdingSword)
-         m.turnZ(1.15);
+      joint(.047, skin);
+      orientPalm(side, twist);
 
       // Palm:
       m.push();
       m.move(0, .075, 0);
-      m.scale(.115, .105, .038);
+      m.scale(.112, .103, .044);
       draw(sphere, glove, m);
       m.pop();
 
       // Index finger.
-      finger(side * .085, .18, .020, bend, side * .08);
+      finger(side * .085, .18, .020, .91 * bend, side * .08);
 
       // Middle finger.
       finger(side * .029, .21, .022, bend, side * .025);
 
       // Ring finger.
-      finger(-side * .029, .20, .022, bend, -side * .025);
+      finger(-side * .029, .20, .022, 1.04 * bend, -side * .025);
 
       // Little finger.
-      finger(-side * .085, .16, .020, bend, -side * .08);
+      finger(-side * .085, .16, .020, 1.1 * bend, -side * .08);
 
       // Thumb: two segments extending from the side of the palm.
       m.push();
       m.move(side * .105, .055, .005);
-      if (side == 1 && holdingSword) {
-         // Curl the thumb inward and around the grip toward the index finger.
-         m.turnZ(.35);
-         m.turnX(bend * 1.6);
-      } else {
-         // Fold the thumb across the palm as the hand closes into a fist.
-         let fist = Math.max(0, (bend - .5) * 2);
-         m.turnZ(side * (-.85 + 1.95 * fist));
-         m.turnY(side * bend * (.55 - .4 * fist));
-         m.turnX(bend * .55);
-      }
+      // Blend the thumb from its free-hand pose to the sword grip.
+      const fist = Math.max(0, (bend - .5) * 2);
+      m.turnZ((1 - grip) * side * (-.55 + 1.65 * fist) + grip * .35);
+      m.turnY((1 - grip) * side * bend * (.55 - .4 * fist));
+      m.turnX(bend * (.55 + 1.05 * grip));
       joint(.027);
       segment(.075, .025, glove);
-      m.turnX(bend * (side == 1 && holdingSword ? -1 : 1));
+      m.turnX(bend * (1 - 2 * grip));
       joint(.022, skin);
       segment(.055, .021, skin);
       joint(.020, skin);
       m.pop();
 
-      // The right hand carries the sword, so it inherits the wrist motion.
-      if (side == 1 && holdingSword)
-         sword();
       m.pop();
    }
 
@@ -344,28 +311,11 @@ function Scene() {
       let t = time - startTime;
       previousTime = time;
 
-      // Reach for the grip, then draw the sword into the ready pose.
-      if (drawStart !== null) {
-         drawElapsed = time - drawStart;
-         holdingSword = drawElapsed >= .65;
-         let progress = Math.min(1, Math.max(0, (drawElapsed - 1.5) / 1.35));
-         drawAmount = progress * progress * (3 - 2 * progress);
-         if (progress === 1) {
-            drawStart = null;
-         }
-      }
-
-      // Move both hands' finger curls toward their targets at a fixed speed.
+      // Keep the manual fist control independent of the draw.
       let step = dt * .6;
       bend += Math.max(-step, Math.min(step, targetBend - bend));
-      let rightTarget = holdingSword ? 1 : targetBend;
-      swordBend += Math.max(-step, Math.min(step, rightTarget - swordBend));
-
-      // Animate the existing smash motion.
-      let progress = time - actionStart;
-      if (action && progress >= 1)
-         action = '';
-      let motion = action ? Math.sin(Math.PI * progress) : 0;
+      const elapsed = drawStart === null ? 0 : time - drawStart;
+      const pose = sampleDraw(elapsed);
 
       // Breathe every four seconds, with a small, slow drift on each axis.
       let phase = 2 * Math.PI * t / 4;
@@ -387,12 +337,23 @@ function Scene() {
       m.scale(.85);
       m.move(driftX, swayY, swayZ);
 
-      // Draw both arm chains; the right hand carries the sword and smash motion.
-      arm(-1, bend, 0);
-      if (drawStart !== null)
-         drawingArm(swordBend, [driftX, driftY, driftZ]);
-      else
-         arm(1, swordBend, motion);
+      // Tuck the free hand back while the blade passes.
+      const leftWrist = [leftRest[0] + pose.leftDrop, leftRest[1] - .45 * pose.leftDrop,
+                        leftRest[2] + 1.45 * pose.leftDrop];
+      arm(-1, bend + .08 * (1 - bend), leftWrist, .15 * pose.grip);
+      arm(1, bend + (1 - bend) * pose.grip, pose.wrist, pose.twist, pose.grip);
+
+      // Keep the sword in its contact pose until the hand reaches it.
+      const contact = drawKeys[1];
+      const carrier = elapsed < contact.time ? contact : pose;
+      const wrist = carrier.wrist;
+      const elbow = elbowIK(wrist, elbowAim);
+      m.push();
+      m.move(shoulder.map((value, i) => value + wrist[i]));
+      aimBone(1, wrist.map((value, i) => value - elbow[i]));
+      orientPalm(1, carrier.twist);
+      sword();
+      m.pop();
    };
 
 }
