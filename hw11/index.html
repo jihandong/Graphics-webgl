@@ -1,8 +1,10 @@
 <body bgcolor=#80a0ff><font face=helvetica>
 
-<button onclick="resetPose()">RESET</button>
+<button id="resetButton">RESET</button>
 <button onclick="targetBend = 1">FIST</button>
-<button onclick="holdSword()">SWORD</button>
+<button data-action="unsheathe" disabled>DRAW</button>
+<button data-action="smash" disabled>SMASH</button>
+<button data-action="stab" disabled>STAB</button>
 
 <center><canvas id=canvas width=800 height=800 style="background: linear-gradient(#80a0ff 0%, #c3d4ed 48%, #718876 49%, #455e50 100%)"></canvas>
 
@@ -12,17 +14,6 @@
 <script>
 
 let targetBend = .42;
-let drawStart = null;
-
-function holdSword() {
-   if (drawStart === null)
-      drawStart = Date.now() / 1000;
-}
-
-function resetPose() {
-   targetBend = .42;
-   drawStart = null;
-}
 
 // XXX: Shall we try other things?
 function evalHermite(t, a, b, da, db) {
@@ -96,6 +87,8 @@ function Scene() {
    let cylinder = Shape.cylinder(16);
    const upperArmMesh = Shape.cylinder(16, .84);
    const forearmMesh = Shape.cylinder(16, .68);
+   const bladeMesh = Shape.cylinder(4);
+   const tipMesh = Shape.cylinder(4, 0);
    let cube = Shape.cube();
    let skin = { ambient: [.22, .12, .09], diffuse: [.55, .32, .24], specular: [.065, .05, .04, 20] };
    let glove = { ambient: [.045, .016, .007], diffuse: [.11, .035, .012], specular: [.035, .022, .012, 12] };
@@ -109,22 +102,80 @@ function Scene() {
    const elbowAim = [.28, -.35, -.12];
    const leftRest = [.06, -.185, -.47];
 
-   // Rest, contact, lift, and ready poses. Linear and angular velocities are per second.
-   const drawKeys = [
-      { time: 0,    wrist: [.10, -.12, -.47], velocity: [0, 0, 0],          twist: 0,    twistRate: 0,  grip: 0,   leftDrop: 0 },
-      { time: .48,  wrist: [.14, -.37, -.35], velocity: [0, 0, 0],          twist: .18,  twistRate: 0,  grip: .80, leftDrop: .21 },
-      { time: .88,  wrist: [.22, -.20, -.47], velocity: [-.04, .23, -.15], twist: .95,  twistRate: 1,  grip: 1,   leftDrop: .17 },
-      { time: 1.43, wrist: [.15, -.14, -.55], velocity: [0, 0, 0],          twist: 1.23, twistRate: 0,  grip: 1,   leftDrop: .025 },
-   ];
+   // Linear and angular velocities are per second.
+   const idle = { time: 0, wrist: [.10, -.12, -.47], velocity: [0, 0, 0], twist: 0,
+                  twistRate: 0, grip: 0, leftDrop: 0, swordHeld: false };
+   const contact = { time: .48, wrist: [.14, -.37, -.35], velocity: [0, 0, 0], twist: .18,
+                     twistRate: 0, grip: .80, leftDrop: .21, swordHeld: true };
+   const ready = { time: 1.43, wrist: [.15, -.14, -.55], velocity: [0, 0, 0], twist: 1.23,
+                   twistRate: 0, grip: 1, leftDrop: .025, swordHeld: true };
+   const readyBladeRoll = .45;
+   const stabAim = { wrist: [-.10, -.34, -.36], twist: 2.62, leftDrop: .21 };
 
-   function sampleDraw(elapsed) {
+   // Held-sword actions inherit the ready pose and return to it.
+   function readyClip(duration, keys) {
+      return [{ ...ready, time: 0 }, ...keys.map(key => ({ ...ready, ...key })), { ...ready, time: duration }];
+   }
+
+   const actions = {
+      unsheathe: [
+         idle, contact,
+         { time: .88, wrist: [.22, -.20, -.47], velocity: [-.04, .23, -.15], twist: .95,
+           twistRate: 1, grip: 1, leftDrop: .17, swordHeld: true },
+         ready,
+      ],
+      smash: readyClip(1.16, [
+         { time: .36, wrist: [.235, .055, -.58], twist: 1.13, bladeRoll: 1.48, leftDrop: .18 },
+         { time: .49, wrist: [.278, -.11, -.538], velocity: [-.22, -1.32, 0],
+           twist: .70, twistRate: -6.0, bladeRoll: 1.65, leftDrop: .22 },
+         { time: .65, wrist: [.215, -.22, -.54], twist: -.29, bladeRoll: 1.97, leftDrop: .20 },
+      ]),
+      stab: readyClip(1.08, [
+         { ...stabAim, time: .30 },
+         { time: .46, wrist: [-.18, -.36, -.49], twist: 2.38, leftDrop: .22 },
+         { ...stabAim, time: .69 },
+      ]),
+   };
+   const actionButtons = document.querySelectorAll('button[data-action]');
+   let restPose = idle;
+   let activeAction = null;
+
+   function syncActionButtons() {
+      for (const button of actionButtons) {
+         const name = button.dataset.action;
+         button.disabled = activeAction !== null || !Object.hasOwn(actions, name) ||
+                           actions[name][0].swordHeld !== restPose.swordHeld;
+      }
+   }
+
+   for (const button of actionButtons) {
+      const name = button.dataset.action;
+      if (!Object.hasOwn(actions, name))
+         continue;
+      button.addEventListener('click', () => {
+         if (button.disabled)
+            return;
+         activeAction = { keys: actions[name], start: Date.now() / 1000 };
+         syncActionButtons();
+      });
+   }
+   syncActionButtons();
+
+   document.getElementById('resetButton').addEventListener('click', () => {
+      targetBend = .42;
+      restPose = idle;
+      activeAction = null;
+      syncActionButtons();
+   });
+
+   function samplePose(keys, elapsed) {
       if (elapsed <= 0)
-         return drawKeys[0];
-      const next = drawKeys.findIndex(key => key.time > elapsed);
+         return keys[0];
+      const next = keys.findIndex(key => key.time > elapsed);
       if (next < 0)
-         return drawKeys[drawKeys.length - 1];
+         return keys[keys.length - 1];
 
-      const a = drawKeys[next - 1], b = drawKeys[next];
+      const a = keys[next - 1], b = keys[next];
       const duration = b.time - a.time;
       const t = (elapsed - a.time) / duration;
       // Convert each shared velocity to the segment's local parameter.
@@ -132,8 +183,10 @@ function Scene() {
          wrist: a.wrist.map((value, i) => evalHermite(t, value, b.wrist[i],
                                                      a.velocity[i] * duration, b.velocity[i] * duration)),
          twist: evalHermite(t, a.twist, b.twist, a.twistRate * duration, b.twistRate * duration),
+         bladeRoll: evalHermite(t, a.bladeRoll ?? readyBladeRoll, b.bladeRoll ?? readyBladeRoll, 0, 0),
          grip: evalHermite(t, a.grip, b.grip, 0, 0),
          leftDrop: evalHermite(t, a.leftDrop, b.leftDrop, 0, 0),
+         swordHeld: a.swordHeld,
       };
    }
 
@@ -179,12 +232,12 @@ function Scene() {
       m.pop();
    }
 
-   function sword() {
+   function sword(bladeRoll = readyBladeRoll) {
       m.push();
       // Place the grip across the palm, inside the curled fingers.
       m.move(-.108, .132, .076);
       m.turnZ(-Math.PI / 2);
-      m.turnY(.45);
+      m.turnY(bladeRoll);
 
       // Handle.
       segment(.265, .024, black);
@@ -195,20 +248,20 @@ function Scene() {
       draw(cube, gold, m);
       m.pop();
 
-      // Blade.
+      // The blade's end, diamond section.
       const bladeHalfLength = .72;
       m.push();
       m.move(0, bladeHalfLength, 0);
-      m.scale(.06, bladeHalfLength, .012);
-      draw(cube, silver, m);
+      m.turnX(Math.PI / 2);
+      m.scale(.06, .018, bladeHalfLength);
+      draw(bladeMesh, silver, m);
       m.pop();
 
-      // A rotated square gives the blade a 90-degree point.
       m.push();
-      m.move(0, 2 * bladeHalfLength, 0);
-      m.turnZ(Math.PI / 4);
-      m.scale(.06 / Math.sqrt(2), .06 / Math.sqrt(2), .012);
-      draw(cube, silver, m);
+      m.move(0, 2 * bladeHalfLength + .03, 0);
+      m.turnX(Math.PI / 2);
+      m.scale(.06, .018, .03);
+      draw(tipMesh, silver, m);
       m.pop();
       m.pop();
    }
@@ -314,8 +367,14 @@ function Scene() {
       // Keep the manual fist control independent of the draw.
       let step = dt * .6;
       bend += Math.max(-step, Math.min(step, targetBend - bend));
-      const elapsed = drawStart === null ? 0 : time - drawStart;
-      const pose = sampleDraw(elapsed);
+      const keys = activeAction?.keys;
+      const actionElapsed = activeAction ? time - activeAction.start : 0;
+      if (keys && actionElapsed >= keys[keys.length - 1].time) {
+         restPose = keys[keys.length - 1];
+         activeAction = null;
+         syncActionButtons();
+      }
+      const pose = activeAction ? samplePose(keys, actionElapsed) : restPose;
 
       // Breathe every four seconds, with a small, slow drift on each axis.
       let phase = 2 * Math.PI * t / 4;
@@ -344,15 +403,14 @@ function Scene() {
       arm(1, bend + (1 - bend) * pose.grip, pose.wrist, pose.twist, pose.grip);
 
       // Keep the sword in its contact pose until the hand reaches it.
-      const contact = drawKeys[1];
-      const carrier = elapsed < contact.time ? contact : pose;
+      const carrier = pose.swordHeld ? pose : contact;
       const wrist = carrier.wrist;
       const elbow = elbowIK(wrist, elbowAim);
       m.push();
       m.move(shoulder.map((value, i) => value + wrist[i]));
       aimBone(1, wrist.map((value, i) => value - elbow[i]));
       orientPalm(1, carrier.twist);
-      sword();
+      sword(carrier.bladeRoll);
       m.pop();
    };
 
