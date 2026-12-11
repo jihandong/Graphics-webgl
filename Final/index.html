@@ -63,6 +63,14 @@ const FENCE_HALF_LENGTH = 17;
 const FENCE_POST_SPACING = 4;
 const DIVIDER_POST_SPACING = 1.9;
 
+const FLAG_POLE_HEIGHT = 4.35;
+const FLAG_SPACING = 8.7;
+const FLAG_LENGTH = 1.65;
+const FLAG_HEIGHT = .82;
+const FLAG_SEGMENTS = 10;
+const FLAG_WIND_SPEED = 3.6;
+const FLAG_WAVE_AMPLITUDE = .43;
+
 const LANCE_LOWER_START = .95;
 const LANCE_RAISED_ANGLE = Math.PI / 2;
 const LANCE_TAIL_FRAC = .23;
@@ -148,16 +156,36 @@ function Scene() {
    in vec3 aPos, aNor;
    uniform mat4 uMF, uMI;
    uniform float uAspect;
+   uniform vec2 uFlagWind;
    out vec3 vNormal;
    out float vDepth;
    const float CAMERA_FOCAL_SCALE = 1.42;
+   // Give the cloth smooth but irregular gusts.
+   float windNoise(float t) {
+      float cell = floor(t), f = fract(t);
+      vec2 gusts = fract(sin(vec2(cell, cell + 1.) * 127.1) * 43758.5453);
+      return mix(gusts.x, gusts.y, f * f * (3. - 2. * f));
+   }
    void main() {
+      vec3 position = aPos, normal = aNor;
+      // Keep the edge by the pole fixed while the free end ripples.
+      if (uFlagWind.y > 0.) {
+         float t = uFlagWind.x, phase = uFlagWind.y;
+         const float WAVE_FREQUENCY = 7.4;
+         float wave = WAVE_FREQUENCY * position.x - ${FLAG_WIND_SPEED} * t + phase;
+         float gust = 2. * windNoise(.45 * wave) - 1.;
+         float bend = .65 * ${FLAG_WAVE_AMPLITUDE};
+         position.y += position.x * (${FLAG_WAVE_AMPLITUDE} * gust - .09 * position.x);
+         position.z += bend * position.x * sin(wave);
+         normal = vec3(bend * (sin(wave) + WAVE_FREQUENCY * position.x * cos(wave)), 0., -1.);
+      }
+
       // Project the mesh and put its normals in view space for lighting.
-      vec4 view = uMF * vec4(aPos, 1.);
+      vec4 view = uMF * vec4(position, 1.);
       float near = .045, far = 55.;
       gl_Position = vec4(CAMERA_FOCAL_SCALE * view.x / uAspect, CAMERA_FOCAL_SCALE * view.y,
          -(far + near) / (far - near) * view.z - 2. * far * near / (far - near), -view.z);
-      vNormal = mat3(transpose(uMI)) * aNor;
+      vNormal = mat3(transpose(uMI)) * normal;
       vDepth = -view.z;
    }`;
    this.fragmentShader = `#version 300 es
@@ -190,6 +218,10 @@ function Scene() {
    const horseSock = material([.54, .48, .40]);
    const steel = material([.66, .76, .78]);
    const visor = material([.12, .18, .20]);
+   const flagColors = [[.78, .24, .17], [.18, .40, .60], [.91, .66, .21]].map(material);
+   const flagPositions = [-1, 1].flatMap(side => [-FLAG_SPACING, 0, FLAG_SPACING]
+      .map(z => [side * (FENCE_OFFSET + .35), z]));
+   const pennant = makePennant();
 
    // Side 1 is the first-person rider in the positive-X lane.
    const riders = [
@@ -219,7 +251,34 @@ function Scene() {
          .draw(cylinder, color).pop();
    }
 
-   function drawArena() {
+   function makePennant() {
+      // Subdivide the tapered cloth so it can bend along its length.
+      const vertices = [];
+      const halfHeight = x => .5 - .46 * Math.max(0, (x - .58) / .42);
+      for (let i = 0; i < FLAG_SEGMENTS; i++) {
+         const x0 = i / FLAG_SEGMENTS, x1 = (i + 1) / FLAG_SEGMENTS;
+         const h0 = halfHeight(x0), h1 = halfHeight(x1);
+         for (const [x, y] of [[x0, -h0], [x1, -h1], [x0, h0], [x0, h0], [x1, -h1], [x1, h1]])
+            vertices.push(x, y, 0, 0, 0, -1, x, y + .5);
+      }
+      return new Float32Array(vertices);
+   }
+
+   function drawFlags(time) {
+      const poleHalfHeight = FLAG_POLE_HEIGHT / 2;
+      for (const [x, z] of flagPositions)
+         place(cube, timber, x, poleHalfHeight, z, .038, poleHalfHeight, .038);
+
+      // Enable wind only for the cloth and stagger the motion of the flags.
+      for (const [i, [x, z]] of flagPositions.entries()) {
+         setUniform('2f', 'uFlagWind', time, i + 1);
+         place(pennant, flagColors[i % flagColors.length], x, FLAG_POLE_HEIGHT - FLAG_HEIGHT / 2,
+               z, FLAG_LENGTH, FLAG_HEIGHT, 1);
+      }
+      setUniform('2f', 'uFlagWind', 0, 0);
+   }
+
+   function drawArena(time) {
       place(cube, grass, 0, -.15, 0, 23, .1, 35);
       place(cube, sand, 0, -.06, 0, 5.5, .06, 25);
       place(cube, lane, 0, .003, 0, 1.7, .003, 19);
@@ -243,6 +302,8 @@ function Scene() {
             place(cube, timber, x, GATE_POST_HALF_HEIGHT, z, .11, GATE_POST_HALF_HEIGHT, .12);
          place(cube, paleWood, 0, 2 * GATE_POST_HALF_HEIGHT - .02, z, 2.07, .11, .13);
       }
+
+      drawFlags(time);
    }
 
    function drawHorse(horse, rider) {
@@ -427,7 +488,7 @@ function Scene() {
          .move(-player.x - .03 * sway - IMPACT_SIDE_SHIFT * lateralJolt,
                -CAMERA_HEIGHT - player.bob, -player.z - .13 - IMPACT_BACK_SHIFT * recoil);
 
-      drawArena();
+      drawArena(time);
       for (const rider of riders) {
          const horse = rider.side === 1 ? player : sampleHorse(rider.side, time);
          // Apply the same recoil to the gauntlet and its held lance segment.
