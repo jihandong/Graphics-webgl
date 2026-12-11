@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joust</title>
+<style>
+   :root { color-scheme: dark; font: 15px/1.45 system-ui, sans-serif; }
+   body { margin: 0; background: #151918; color: #f6eee0; }
+   main { max-width: min(1080px, calc((100svh - 116px) * 16 / 9)); margin: 16px auto 0; padding: 0 16px; }
+   h1 { margin: 0 0 12px; font-size: 1.25rem; font-weight: 600; }
+   canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: linear-gradient(#658997, #a4bbb9 51%, #d4c4a2 73%);
+   }
+   .controls { display: flex; gap: 12px; align-items: center; padding: 12px 0; }
+   button {
+      min-width: 4em;
+      padding: 6px 12px;
+      border: 1px solid #a68b64;
+      border-radius: 4px;
+      background: #3b3226;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+   }
+   input { flex: 1; min-width: 0; accent-color: #cda671; }
+   output { min-width: 7.5em; text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+<main>
+   <h1>Joust</h1>
+   <canvas id="canvas" width="1080" height="608" aria-label="First-person jousting animation"></canvas>
+   <div class="controls">
+      <button id="play" type="button">Play</button>
+      <input id="progress" type="range" min="0" step="0.001" value="0" aria-label="Playback progress">
+      <output id="time" for="progress"></output>
+   </div>
+</main>
+<script src="library.js"></script>
+<script src="shape.js"></script>
+<script src="webgl4.js"></script>
+<script>
+// Timing and horse motion.
+const PASS_DURATION = 8.4;
+const IMPACT_TIME = 3.83;
+const START_DISTANCE = 14;
+const LANE_OFFSET = .84;
+const STRIDE_LENGTH = 2.8;
+const HORSE_BOB_AMPLITUDE = .064;
+
+// Arena dimensions.
+const GATE_DISTANCE = 12.8;
+const GATE_POST_HALF_HEIGHT = 1.47;
+const FENCE_OFFSET = 4.7;
+const FENCE_HALF_LENGTH = 17;
+const FENCE_POST_SPACING = 4;
+const DIVIDER_POST_SPACING = 1.9;
+
+// Equipment and lance preparation.
+const LANCE_LOWER_START = .95;
+const LANCE_RAISED_ANGLE = .52;
+const LANCE_TAIL_FRAC = .23;
+const LANCE_BREAK_FRAC = .23;
+const LANCE_GRIP_HALF_FRAC = .065;
+const FOREARM_RADIUS = .081;
+const SHIELD_FACE_DEPTH = .145;
+const SHIELD_FACE_HALF_THICKNESS = .027;
+
+// Broken lance and splinters.
+const LANCE_FLIGHT_DURATION = 1.03;
+const LANCE_FLIGHT_SIDE_SPEED = 2.25;
+const LANCE_FLIGHT_FORWARD_SPEED = 4.2;
+const LANCE_FLIGHT_UP_SPEED = 2.3;
+const LANCE_FLIGHT_GRAVITY = 9.2;
+const LANCE_FLIGHT_YAW_RATE = 4.4;
+const LANCE_FLIGHT_PITCH_RATE = 2.1;
+const SPLINTER_DURATION = .42;
+const SPLINTER_COUNT = 5;
+const SPLINTER_SPREAD_SPEED = 2.3;
+const SPLINTER_SPIN_RATE = 17;
+
+// First-person camera and impact response.
+const CAMERA_HEIGHT = 2.52;
+const CAMERA_PITCH = .13;
+const CAMERA_GLANCE_DURATION = .68;
+const CAMERA_GLANCE_ANGLE = .14;
+const IMPACT_DAMPING = 8.5;
+const IMPACT_ROLL = .24;
+const IMPACT_PITCH = .23;
+const IMPACT_YAW = .12;
+const IMPACT_SIDE_SHIFT = .15;
+const IMPACT_BACK_SHIFT = .20;
+
+const play = document.getElementById('play');
+const progress = document.getElementById('progress');
+const timeLabel = document.getElementById('time');
+let pausedTime = 0;
+let startedAt = null;
+
+function playbackTime() {
+   return startedAt === null ? pausedTime : Math.min(PASS_DURATION, (performance.now() - startedAt) / 1000);
+}
+
+progress.max = PASS_DURATION;
+play.addEventListener('click', () => {
+   const time = playbackTime();
+   if (startedAt !== null && time < PASS_DURATION) {
+      pausedTime = time;
+      startedAt = null;
+   }
+   else {
+      pausedTime = time >= PASS_DURATION ? 0 : time;
+      startedAt = performance.now() - 1000 * pausedTime;
+   }
+});
+progress.addEventListener('input', () => {
+   pausedTime = Number(progress.value);
+   startedAt = null;
+});
+
+function sampleHorse(side, time) {
+   const t = time / PASS_DURATION;
+   // Keep the gait in step with the distance covered along the lane.
+   const traveled = 2 * START_DISTANCE * t * t * (3 - 2 * t);
+   const stride = 4 * t * (1 - t);
+   const phase = 2 * Math.PI * traveled / STRIDE_LENGTH;
+   return { side, x: side * LANE_OFFSET, z: side * (START_DISTANCE - traveled), stride, phase,
+            bob: HORSE_BOB_AMPLITUDE * stride * Math.cos(2 * phase) };
+}
+
+function lanceGripPosition(horse) {
+   return [horse.x + horse.side * .28, 2.16 + horse.bob, horse.z - horse.side * .24];
+}
+
+function shieldGripPosition(horse) {
+   return [horse.x - horse.side * .39, 1.99 + horse.bob, horse.z - horse.side * .51];
+}
+
+function Scene() {
+   this.vertexSize = 8;
+   this.vertexAttributes = { aPos: { size: 3, position: 0 }, aNor: { size: 3, position: 3 } };
+   this.vertexShader = `#version 300 es
+   in vec3 aPos, aNor;
+   uniform mat4 uMF, uMI;
+   uniform float uAspect;
+   out vec3 vNormal;
+   out float vDepth;
+   const float CAMERA_FOCAL_SCALE = 1.42;
+   void main() {
+      vec4 view = uMF * vec4(aPos, 1.);
+      float near = .045, far = 55.;
+      gl_Position = vec4(CAMERA_FOCAL_SCALE * view.x / uAspect, CAMERA_FOCAL_SCALE * view.y,
+         -(far + near) / (far - near) * view.z - 2. * far * near / (far - near), -view.z);
+      vNormal = mat3(transpose(uMI)) * aNor;
+      vDepth = -view.z;
+   }`;
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+   uniform vec3 uAmbient, uDiffuse;
+   in vec3 vNormal;
+   in float vDepth;
+   out vec4 fragColor;
+   void main() {
+      vec3 n = normalize(vNormal);
+      vec3 light = normalize(vec3(-.45, .85, .37));
+      float lit = max(0., dot(n, light));
+      vec3 color = uAmbient + uDiffuse * (.4 + .53 * lit);
+      fragColor = vec4(mix(color, vec3(.76, .75, .66), smoothstep(18., 48., vDepth) * .72), 1.);
+   }`;
+
+   const m = new Matrix();
+   const cube = Shape.cube();
+   const sphere = Shape.sphere(14, 8);
+   const cylinder = Shape.cylinder(10);
+   const material = color => ({ ambient: color.map(c => .15 * c), diffuse: color, specular: [0, 0, 0, 1] });
+   const sand = material([.71, .50, .30]);
+   const lane = material([.77, .57, .36]);
+   const grass = material([.37, .44, .31]);
+   const timber = material([.34, .22, .13]);
+   const paleWood = material([.76, .59, .38]);
+   const splitWood = material([1, .87, .62]);
+   const leather = material([.16, .10, .08]);
+   const steel = material([.66, .76, .78]);
+   const visor = material([.12, .18, .20]);
+
+   // Aim each lance at the opposing shield at the shared impact time.
+   // Set breakFrac on a rider to override the shared lance break point.
+   const riders = [
+      { side: 1, coat: material([.42, .24, .13]), cloth: material([.16, .43, .49]), shaft: material([.94, .72, .35]) },
+      { side: -1, coat: material([.24, .22, .20]), cloth: material([.65, .24, .19]), shaft: material([.86, .37, .21]) },
+   ];
+   for (const rider of riders) {
+      rider.contactGrip = lanceGripPosition(sampleHorse(rider.side, IMPACT_TIME));
+      const target = shieldGripPosition(sampleHorse(-rider.side, IMPACT_TIME));
+      target[2] += rider.side * SHIELD_FACE_DEPTH;
+      rider.aim = target.map((value, i) => value - rider.contactGrip[i]);
+   }
+
+   function place(mesh, color, x, y, z, sx, sy, sz) {
+      m.push().move(x, y, z).scale(sx, sy, sz).draw(mesh, color).pop();
+   }
+
+   function rod(from, to, radius, color) {
+      const [dx, dy, dz] = to.map((value, i) => value - from[i]);
+      const yaw = Math.atan2(dx, dz);
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      m.push().move(from.map((value, i) => (value + to[i]) / 2))
+         .turnY(yaw).turnX(-pitch).scale(radius, radius, Math.hypot(dx, dy, dz) / 2)
+         .draw(cylinder, color).pop();
+   }
+
+   function drawArena() {
+      // Grass, arena floor, and the lighter strip used for the passes.
+      place(cube, grass, 0, -.15, 0, 23, .1, 35);
+      place(cube, sand, 0, -.06, 0, 5.5, .06, 25);
+      place(cube, lane, 0, .003, 0, 1.7, .003, 19);
+
+      // Center divider and its support posts.
+      place(cube, paleWood, 0, .65, 0, .056, .067, 11.7);
+      for (let z = -11.4; z < 11.5; z += DIVIDER_POST_SPACING)
+         place(cube, timber, 0, .35, z, .073, .35, .072);
+
+      // Outer rails and posts on both sides of the arena.
+      const endPost = FENCE_HALF_LENGTH - 1;
+      for (const x of [-FENCE_OFFSET, FENCE_OFFSET]) {
+         place(cube, timber, x, .73, 0, .049, .04, FENCE_HALF_LENGTH);
+         place(cube, timber, x, .42, 0, .049, .035, FENCE_HALF_LENGTH);
+         for (let z = -endPost; z <= endPost; z += FENCE_POST_SPACING)
+            place(cube, paleWood, x, .42, z, .078, .42, .078);
+      }
+
+      // Gate uprights and crossbars at each end of the lane.
+      for (const z of [-GATE_DISTANCE, GATE_DISTANCE]) {
+         for (const x of [-1.9, 1.9])
+            place(cube, timber, x, GATE_POST_HALF_HEIGHT, z, .11, GATE_POST_HALF_HEIGHT, .12);
+         place(cube, paleWood, 0, 2 * GATE_POST_HALF_HEIGHT - .02, z, 2.07, .11, .13);
+      }
+   }
+
+   function drawHorse(horse, rider) {
+      m.push().move(horse.x, horse.bob, horse.z).turnY(horse.side === 1 ? 0 : Math.PI);
+      // Torso, neck, and mane.
+      place(sphere, rider.coat, 0, 1.03, .04, .34, .36, .76);
+      place(sphere, rider.coat, 0, 1.36, -.54, .24, .46, .35);
+      place(sphere, leather, 0, 1.58, -.38, .16, .24, .20);
+
+      // The head, muzzle, noseband, and ears bob as one group.
+      m.push().move(0, 1.60, -.72).turnX(.11 * horse.stride * Math.cos(horse.phase));
+      place(sphere, rider.coat, 0, 0, -.23, .19, .23, .42);
+      place(sphere, leather, 0, -.12, -.49, .17, .105, .14);
+      place(cube, leather, 0, -.07, -.39, .18, .028, .08);
+      for (const x of [-.11, .11])
+         place(sphere, rider.coat, x, .26, -.04, .062, .16, .077);
+      m.pop();
+
+      // Saddle blanket and seat.
+      place(sphere, rider.cloth, 0, 1.29, .08, .35, .075, .38);
+      place(sphere, leather, 0, 1.35, .105, .26, .068, .275);
+
+      // Upper legs, lower legs, and hooves, with diagonal pairs stepping together.
+      for (const x of [-.235, .235]) {
+         for (const z of [-.44, .49]) {
+            const swing = horse.stride * Math.sin(horse.phase + (x * z > 0 ? Math.PI : 0));
+            m.push().move(x, .91, z).turnX(.50 * swing);
+            place(sphere, rider.coat, 0, -.20, 0, .112, .28, .12);
+            m.move(0, -.43, 0).turnX(.30 * Math.max(0, swing));
+            place(sphere, rider.coat, 0, -.16, 0, .070, .23, .07);
+            place(cube, leather, 0, -.36, -.032, .076, .055, .09);
+            m.pop();
+         }
+      }
+      m.pop();
+   }
+
+   function drawRider(horse, rider, grip) {
+      if (rider.side < 0) {
+         // Opponent's padded torso, breastplate, helmet, and visor slit.
+         m.push().move(horse.x, horse.bob, horse.z);
+         place(sphere, rider.cloth, 0, 1.81, 0, .28, .42, .18);
+         place(sphere, steel, 0, 1.97, .025, .258, .28, .19);
+         place(sphere, steel, 0, 2.28, .07, .19, .23, .188);
+         place(cube, visor, 0, 2.31, .229, .133, .024, .023);
+
+         // Helmet plume and its stem.
+         m.push().move(0, 2.442, .02)
+            .turnX(-.44 + .13 * horse.stride * Math.sin(horse.phase)).turnZ(.42);
+         rod([0, -.02, 0], [0, .23, 0], .014, steel);
+         place(sphere, rider.cloth, .014, .158, 0, .057, .155, .043);
+         place(sphere, rider.cloth, -.034, .224, -.024, .036, .099, .030);
+         m.pop();
+
+         // Greaves and shoulder plates.
+         for (const x of [-.29, .29]) {
+            place(sphere, steel, x, 1.37, -.03, .087, .38, .114);
+            place(sphere, steel, .91 * x, 1.99, .02, .108, .119, .108);
+         }
+         m.pop();
+      }
+
+      // Right forearm and gauntlet, attached to the lance grip.
+      const wrist = [grip[0], grip[1] - .023, grip[2] + .12 * rider.side];
+      const elbow = [horse.x + rider.side * .23, 1.91 + horse.bob, horse.z + rider.side * .11];
+      rod(elbow, wrist, FOREARM_RADIUS, steel);
+      place(sphere, steel, ...grip, .084, .066, .103);
+
+      // Left forearm, shield rim, painted face, and rear strap.
+      const shieldGrip = shieldGripPosition(horse);
+      const shieldElbow = [horse.x - rider.side * .23, 1.87 + horse.bob, horse.z - rider.side * .03];
+      rod(shieldElbow, shieldGrip, FOREARM_RADIUS, steel);
+      m.push().move(shieldGrip).turnY(rider.side === 1 ? 0 : Math.PI).turnZ(-.12);
+      place(cylinder, steel, 0, 0, -.095, .245, .32, .038);
+      place(cylinder, rider.cloth, 0, 0, SHIELD_FACE_HALF_THICKNESS - SHIELD_FACE_DEPTH,
+            .221, .293, SHIELD_FACE_HALF_THICKNESS);
+      place(cube, leather, 0, 0, -.05, .155, .023, .02);
+      m.pop();
+   }
+
+   function drawLanceFragments(rider, elapsed, breakFrac) {
+      // The front section starts at the break point and tumbles independently of the rider.
+      const [dx, dy, dz] = rider.aim;
+      const midpoint = (breakFrac + 1) / 2;
+      const timeInAir = Math.min(elapsed, LANCE_FLIGHT_DURATION);
+      const middle = rider.contactGrip.map((value, i) => value + midpoint * rider.aim[i]);
+      middle[0] -= rider.side * LANCE_FLIGHT_SIDE_SPEED * timeInAir;
+      middle[2] -= LANCE_FLIGHT_FORWARD_SPEED * timeInAir;
+      const length = Math.hypot(dx, dy, dz) * (1 - breakFrac);
+      const yaw = Math.atan2(dx, dz) + rider.side * LANCE_FLIGHT_YAW_RATE * timeInAir;
+      const pitch = (Math.atan2(dy, Math.hypot(dx, dz)) - LANCE_FLIGHT_PITCH_RATE * timeInAir) *
+                    Math.min(1, 5 * (LANCE_FLIGHT_DURATION - timeInAir));
+      const groundClearance = .045 + .5 * length * Math.abs(Math.sin(pitch));
+      middle[1] = Math.max(groundClearance, middle[1] + LANCE_FLIGHT_UP_SPEED * timeInAir -
+                           .5 * LANCE_FLIGHT_GRAVITY * timeInAir * timeInAir);
+      const direction = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+      const loosePoint = fraction => middle.map((value, i) => value + (fraction - .5) * length * direction[i]);
+      rod(loosePoint(0), loosePoint(.86), .032, rider.shaft);
+      rod(loosePoint(.82), loosePoint(1), .043, steel);
+
+      // Scatter small splinters from the original break point in world space.
+      if (elapsed < SPLINTER_DURATION) {
+         const fracture = rider.contactGrip.map((value, i) => value + breakFrac * rider.aim[i]);
+         for (let i = 0; i < SPLINTER_COUNT; i++) {
+            const angle = i * 2.4;
+            const start = [fracture[0] + SPLINTER_SPREAD_SPEED * elapsed * Math.cos(angle),
+                           fracture[1] + elapsed * (1.6 + Math.sin(angle) - 3.8 * elapsed),
+                           fracture[2] - elapsed * (2.5 + .37 * i)];
+            const spin = angle + SPLINTER_SPIN_RATE * elapsed;
+            const end = [start[0] + .095 * Math.cos(spin), start[1] + .095 * Math.sin(spin), start[2] - .06];
+            rod(start, end, .012, splitWood);
+         }
+      }
+      // TODO: Add separate outcomes for a flying or shattered shield and a rider falling from the saddle.
+      // XXX: Maybe too complicated, current work is aldreay alot.
+   }
+
+   function drawLance(rider, grip, time) {
+      const elapsed = time - IMPACT_TIME;
+      const breakFrac = rider.breakFrac ?? LANCE_BREAK_FRAC;
+      // Lower the lance into its approach pose before impact.
+      const preparation = Math.max(0, Math.min(1, (time - LANCE_LOWER_START) / (IMPACT_TIME - LANCE_LOWER_START)));
+      const raised = LANCE_RAISED_ANGLE * (1 - preparation * preparation * (3 - 2 * preparation));
+      const [dx, dy, dz] = rider.aim;
+      const shaft = [dx, dy * Math.cos(raised) + Math.abs(dz) * Math.sin(raised),
+                     dz * Math.cos(raised) + rider.side * dy * Math.sin(raised)];
+      const point = fraction => grip.map((value, i) => value + fraction * shaft[i]);
+
+      // Draw the shaft and grip wrap, then show either the tip or the exposed break.
+      rod(point(-LANCE_TAIL_FRAC), point(elapsed < 0 ? .91 : breakFrac), .034, rider.shaft);
+      rod(point(-LANCE_GRIP_HALF_FRAC), point(LANCE_GRIP_HALF_FRAC), .046, rider.cloth);
+      if (elapsed < 0) {
+         rod(point(.89), point(1), .045, steel);
+         return;
+      }
+      rod(point(breakFrac - .009), point(breakFrac + .006), .036, splitWood);
+      drawLanceFragments(rider, elapsed, breakFrac);
+   }
+
+   let previousTime = -1;
+   this.init = () => setUniform('1f', 'uAspect', canvas.width / canvas.height);
+   this.update = () => {
+      const time = playbackTime();
+      if (time === PASS_DURATION && startedAt !== null) {
+         pausedTime = PASS_DURATION;
+         startedAt = null;
+      }
+      if (time === previousTime) return;
+      previousTime = time;
+      play.textContent = startedAt !== null ? 'Pause' : 'Play';
+      progress.value = time;
+      timeLabel.textContent = `${time.toFixed(2)} / ${PASS_DURATION} s`;
+
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const player = sampleHorse(1, time);
+      const elapsed = time - IMPACT_TIME;
+
+      // Combine the rider's natural sway with a short camera kick at impact.
+      const recoil = elapsed < 0 ? 0 : Math.exp(-IMPACT_DAMPING * elapsed);
+      const lateralJolt = recoil * Math.cos(39 * elapsed);
+      const pitchJolt = recoil * Math.cos(31 * elapsed + .65);
+      const glance = elapsed > 0 && elapsed < CAMERA_GLANCE_DURATION ?
+         CAMERA_GLANCE_ANGLE * Math.sin(Math.PI * elapsed / CAMERA_GLANCE_DURATION) : 0;
+      const sway = player.stride * Math.sin(player.phase);
+      m.identity()
+         .turnZ(IMPACT_ROLL * lateralJolt + .025 * sway)
+         .turnX(CAMERA_PITCH + IMPACT_PITCH * pitchJolt + .027 * player.stride * Math.cos(2 * player.phase))
+         .turnY(-glance + IMPACT_YAW * recoil * Math.sin(43 * elapsed + .5))
+         .move(-player.x - .03 * sway - IMPACT_SIDE_SHIFT * lateralJolt,
+               -CAMERA_HEIGHT - player.bob, -player.z - .13 - IMPACT_BACK_SHIFT * recoil);
+
+      drawArena();
+      for (const rider of riders) {
+         const horse = rider.side === 1 ? player : sampleHorse(rider.side, time);
+         // Apply the same recoil to the gauntlet and its held lance segment.
+         const grip = lanceGripPosition(horse);
+         grip[0] += .16 * rider.side * recoil;
+         grip[1] -= .15 * recoil;
+         grip[2] += .26 * rider.side * recoil;
+         drawHorse(horse, rider);
+         drawRider(horse, rider, grip);
+         drawLance(rider, grip, time);
+      }
+   };
+}
+
+gl_start(canvas, new Scene());
+</script>
+</html>

@@ -48,7 +48,7 @@ function gl_start(canvas, scene) {
       setInterval(function() {
          if (scene.update)
             scene.update();
-      }, 30);
+      }, 20);
    }, 100);
 }
 
