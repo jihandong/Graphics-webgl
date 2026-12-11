@@ -22,6 +22,7 @@ function gl_start(canvas, scene) {
       gl.useProgram(gl.program);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.lastMesh = null;
 
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
@@ -45,10 +46,12 @@ function gl_start(canvas, scene) {
       let m = new Matrix();
       if (scene.init)
          scene.init();
-      setInterval(function() {
+      function updateFrame() {
          if (scene.update)
             scene.update();
-      }, 20);
+         requestAnimationFrame(updateFrame);
+      }
+      requestAnimationFrame(updateFrame);
    }, 100);
 }
 
@@ -89,7 +92,10 @@ let draw = (mesh, material, matrix, textureIndex = -1) => {
 
    // RENDER THE MESH
 
-   gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
+   if (mesh !== gl.lastMesh) {
+      gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
+      gl.lastMesh = mesh;
+   }
    gl.drawArrays(gl.TRIANGLES, 0, mesh.length / gl.vertexSize);
 }
 let setUniform = (type,name,a,b,c) => (gl['uniform'+type])(gl.getUniformLocation(gl.program,name), a,b,c);
