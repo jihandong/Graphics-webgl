@@ -76,6 +76,9 @@ const LANCE_RAISED_ANGLE = Math.PI / 2;
 const LANCE_TAIL_FRAC = .23;
 const LANCE_BREAK_FRAC = .23;
 const LANCE_GRIP_HALF_FRAC = .065;
+const LANCE_TIP_START_FRAC = .89;
+const LANCE_SHAFT_RADIUS = .034;
+const LANCE_TIP_RADIUS = .045;
 const FOREARM_RADIUS = .081;
 const SHIELD_FACE_DEPTH = .145;
 const SHIELD_FACE_HALF_THICKNESS = .027;
@@ -389,69 +392,58 @@ function Scene() {
    }
 
    function drawLanceFragments(rider, elapsed, breakFrac) {
-      // Move the detached section by its center so it can tumble around itself.
+      // Tumble the detached section about its center and keep both ends above the sand.
       const [dx, dy, dz] = rider.aim;
+      const length = Math.hypot(dx, dy, dz);
       const midpoint = (breakFrac + 1) / 2;
-      const timeInAir = Math.min(elapsed, LANCE_FLIGHT_DURATION);
       const middle = rider.contactGrip.map((value, i) => value + midpoint * rider.aim[i]);
-      middle[0] -= rider.side * LANCE_FLIGHT_SIDE_SPEED * timeInAir;
-      middle[2] -= LANCE_FLIGHT_FORWARD_SPEED * timeInAir;
-      const length = Math.hypot(dx, dy, dz) * (1 - breakFrac);
-      const yaw = Math.atan2(dx, dz) + rider.side * LANCE_FLIGHT_YAW_RATE * timeInAir;
-      const pitch = (Math.atan2(dy, Math.hypot(dx, dz)) - LANCE_FLIGHT_PITCH_RATE * timeInAir) *
-                    Math.min(1, 5 * (LANCE_FLIGHT_DURATION - timeInAir));
+      const air = Math.min(elapsed, LANCE_FLIGHT_DURATION);
+      const pitch = (Math.atan2(dy, Math.hypot(dx, dz)) - LANCE_FLIGHT_PITCH_RATE * air) *
+                    Math.min(1, 5 * (LANCE_FLIGHT_DURATION - air));
+      const floor = Math.max(LANCE_TIP_RADIUS, breakFrac < LANCE_TIP_START_FRAC ? LANCE_SHAFT_RADIUS : 0) +
+                    (1 - midpoint) * length * Math.abs(Math.sin(pitch));
+      const height = Math.max(floor, middle[1] + air * (LANCE_FLIGHT_UP_SPEED - .5 * LANCE_FLIGHT_GRAVITY * air));
+      m.push().move(middle[0] - rider.side * LANCE_FLIGHT_SIDE_SPEED * air, height,
+                    middle[2] - LANCE_FLIGHT_FORWARD_SPEED * air)
+         .turnY(Math.atan2(dx, dz) + rider.side * LANCE_FLIGHT_YAW_RATE * air)
+         .turnX(-pitch).scale(1, 1, length).move(0, 0, -midpoint);
+      if (breakFrac < LANCE_TIP_START_FRAC)
+         rod([0, 0, breakFrac], [0, 0, LANCE_TIP_START_FRAC], LANCE_SHAFT_RADIUS, rider.shaft);
+      if (breakFrac < 1)
+         rod([0, 0, Math.max(breakFrac, LANCE_TIP_START_FRAC)], [0, 0, 1], LANCE_TIP_RADIUS, steel);
+      m.pop();
 
-      // Keep both ends above the sand while the broken lance falls and settles.
-      const groundClearance = .045 + .5 * length * Math.abs(Math.sin(pitch));
-      middle[1] = Math.max(groundClearance, middle[1] + LANCE_FLIGHT_UP_SPEED * timeInAir -
-                           .5 * LANCE_FLIGHT_GRAVITY * timeInAir * timeInAir);
-
-      // Place the wood and metal tip along the detached section's new axis.
-      const direction = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
-      const loosePoint = fraction => middle.map((value, i) => value + (fraction - .5) * length * direction[i]);
-      rod(loosePoint(0), loosePoint(.86), .032, rider.shaft);
-      rod(loosePoint(.82), loosePoint(1), .043, steel);
-
-      // Launch the splinters from the original break point so they travel independently of the rider.
-      if (elapsed < SPLINTER_DURATION) {
-         const fracture = rider.contactGrip.map((value, i) => value + breakFrac * rider.aim[i]);
-         for (let i = 0; i < SPLINTER_COUNT; i++) {
-            const angle = i * 2.4;
-            const start = [fracture[0] + SPLINTER_SPREAD_SPEED * elapsed * Math.cos(angle),
-                           fracture[1] + elapsed * (1.6 + Math.sin(angle) - 3.8 * elapsed),
-                           fracture[2] - elapsed * (2.5 + .37 * i)];
-            const spin = angle + SPLINTER_SPIN_RATE * elapsed;
-            const end = [start[0] + .095 * Math.cos(spin), start[1] + .095 * Math.sin(spin), start[2] - .06];
-            rod(start, end, .012, splitWood);
-         }
+      // Launch splinters from the original break point as the rider moves away.
+      if (elapsed >= SPLINTER_DURATION) return;
+      const fracture = rider.contactGrip.map((value, i) => value + breakFrac * rider.aim[i]);
+      for (let i = 0; i < SPLINTER_COUNT; i++) {
+         const angle = i * 2.4;
+         const start = [fracture[0] + SPLINTER_SPREAD_SPEED * elapsed * Math.cos(angle),
+                        fracture[1] + elapsed * (1.6 + Math.sin(angle) - 3.8 * elapsed),
+                        fracture[2] - elapsed * (2.5 + .37 * i)];
+         const spin = angle + SPLINTER_SPIN_RATE * elapsed;
+         const end = [start[0] + .095 * Math.cos(spin), start[1] + .095 * Math.sin(spin), start[2] - .06];
+         rod(start, end, .012, splitWood);
       }
       // TODO: Add separate outcomes for a flying or shattered shield and a rider falling from the saddle.
    }
 
    function drawLance(rider, grip, time) {
       const elapsed = time - IMPACT_TIME;
-      const breakFrac = rider.breakFrac ?? LANCE_BREAK_FRAC;
-      // Lower the lance from vertical to its shield-facing aim without changing its length.
-      const preparation = Math.max(0, Math.min(1, (time - LANCE_LOWER_START) / (IMPACT_TIME - LANCE_LOWER_START)));
+      const end = elapsed < 0 ? 1 : (rider.breakFrac ?? LANCE_BREAK_FRAC);
       const [dx, dy, dz] = rider.aim;
-      const horizontal = Math.hypot(dx, dz);
-      const lower = preparation * preparation * (3 - 2 * preparation);
-      const elevation = LANCE_RAISED_ANGLE + lower * (Math.atan2(dy, horizontal) - LANCE_RAISED_ANGLE);
-      const length = Math.hypot(horizontal, dy);
-      const scale = length * Math.cos(elevation) / horizontal;
-      const shaft = [dx * scale, length * Math.sin(elevation), dz * scale];
-
-      // Lance positions run from the grip at 0 to the tip at 1. Negative values extend toward the tail.
-      const point = fraction => grip.map((value, i) => value + fraction * shaft[i]);
-
-      // Keep the wrapped grip and shorten the shaft to the break point after impact.
-      rod(point(-LANCE_TAIL_FRAC), point(elapsed < 0 ? .91 : breakFrac), .034, rider.shaft);
-      rod(point(-LANCE_GRIP_HALF_FRAC), point(LANCE_GRIP_HALF_FRAC), .046, rider.cloth);
-      if (elapsed < 0) {
-         rod(point(.89), point(1), .045, steel);
-         return;
-      }
-      drawLanceFragments(rider, elapsed, breakFrac);
+      // Lower the lance about the grip. The local Z axis runs from grip at 0 to tip at 1.
+      const t = Math.max(0, Math.min(1, (time - LANCE_LOWER_START) / (IMPACT_TIME - LANCE_LOWER_START)));
+      const aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
+      const pitch = LANCE_RAISED_ANGLE + t * t * (3 - 2 * t) * (aimPitch - LANCE_RAISED_ANGLE);
+      m.push().move(grip).turnY(Math.atan2(dx, dz)).turnX(-pitch).scale(1, 1, Math.hypot(dx, dy, dz));
+      rod([0, 0, -LANCE_TAIL_FRAC], [0, 0, Math.min(end, LANCE_TIP_START_FRAC)], LANCE_SHAFT_RADIUS, rider.shaft);
+      rod([0, 0, -LANCE_GRIP_HALF_FRAC], [0, 0, Math.min(end, LANCE_GRIP_HALF_FRAC)], .046, rider.cloth);
+      if (end > LANCE_TIP_START_FRAC)
+         rod([0, 0, LANCE_TIP_START_FRAC], [0, 0, end], LANCE_TIP_RADIUS, steel);
+      m.pop();
+      if (elapsed >= 0)
+         drawLanceFragments(rider, elapsed, end);
    }
 
    let previousTime = -1;
