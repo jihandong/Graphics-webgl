@@ -7,7 +7,7 @@
    :root { color-scheme: dark; font: 15px/1.45 system-ui, sans-serif; }
    body { margin: 0; background: #151918; color: #f6eee0; }
    /* Leave vertical space for the title and controls when sizing the canvas to the viewport. */
-   main { max-width: min(1080px, calc((100svh - 116px) * 16 / 9)); margin: 16px auto 0; padding: 0 16px; }
+   main { max-width: min(1080px, calc((100svh - 130px) * 16 / 9)); margin: 16px auto 0; padding: 0 16px; }
    h1 { margin: 0 0 12px; font-size: 1.25rem; font-weight: 600; }
    canvas {
       display: block;
@@ -15,7 +15,7 @@
       height: auto;
       background: linear-gradient(#658997, #a4bbb9 51%, #d4c4a2 73%);
    }
-   .controls { display: flex; gap: 12px; align-items: center; padding: 12px 0; }
+   .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 12px 0; }
    button {
       min-width: 4em;
       padding: 6px 12px;
@@ -27,13 +27,48 @@
       cursor: pointer;
    }
    output { min-width: 7.5em; text-align: right; font-variant-numeric: tabular-nums; }
+   .key-controls { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-left: auto; }
+   .key-group { display: flex; gap: 8px; align-items: center; font-size: .85rem; }
+   .keypad { display: grid; grid-template-columns: repeat(3, 1.45rem); gap: 3px; }
+   .keypad kbd {
+      display: grid;
+      place-items: center;
+      height: 1.3rem;
+      border: 1px solid #776650;
+      border-radius: 4px;
+      background: #2b2923;
+      font: 600 .78rem system-ui, sans-serif;
+   }
+   .keypad kbd:first-child { grid-column: 2; }
+   .keypad kbd:nth-child(n+2) { grid-row: 2; }
+   .keypad .pressed { border-color: #f0c98e; background: #edbe7e; color: #261b10; }
 </style>
 <main>
    <h1>Joust</h1>
-   <canvas id="canvas" width="1080" height="608" aria-label="First-person jousting animation"></canvas>
+   <canvas id="canvas" width="1080" height="608" aria-label="First-person jousting"></canvas>
    <div class="controls">
       <button id="play" type="button">Play</button>
       <output id="time"></output>
+      <div class="key-controls">
+         <div class="key-group">
+            <span>Move shield</span>
+            <div class="keypad">
+               <kbd data-key="KeyW" title="Up">W</kbd>
+               <kbd data-key="KeyA" title="Left">A</kbd>
+               <kbd data-key="KeyS" title="Down">S</kbd>
+               <kbd data-key="KeyD" title="Right">D</kbd>
+            </div>
+         </div>
+         <div class="key-group">
+            <span>Aim lance</span>
+            <div class="keypad">
+               <kbd data-key="ArrowUp" title="Up">↑</kbd>
+               <kbd data-key="ArrowLeft" title="Left">←</kbd>
+               <kbd data-key="ArrowDown" title="Down">↓</kbd>
+               <kbd data-key="ArrowRight" title="Right">→</kbd>
+            </div>
+         </div>
+      </div>
    </div>
 </main>
 <script src="library.js"></script>
@@ -41,7 +76,7 @@
 <script src="webgl4.js"></script>
 <script>
 const PASS_DURATION = 8.4;
-const IMPACT_TIME = 3.83;
+const NEUTRAL_CONTACT_TIME = 3.83;
 const START_DISTANCE = 14;
 const LANE_OFFSET = .84;
 const STRIDE_LENGTH = 2.8;
@@ -69,8 +104,12 @@ const FLAG_SEGMENTS = 10;
 const FLAG_WIND_SPEED = 3.6;
 const FLAG_WAVE_AMPLITUDE = .43;
 
-const LANCE_LOWER_START = .95;
+const LANCE_LOWER_START = .55;
+const LANCE_LOWER_DURATION = 1.10;
 const LANCE_RAISED_ANGLE = Math.PI / 2;
+const PLAYER_LANCE_RAISED_ANGLE = .26;
+const LANCE_AIM_SPEED = .32;
+const LANCE_AIM_LIMIT = .20;
 const LANCE_TAIL_FRAC = .23;
 const LANCE_BREAK_FRAC = .23;
 const LANCE_GRIP_HALF_FRAC = .065;
@@ -78,8 +117,14 @@ const LANCE_TIP_START_FRAC = .89;
 const LANCE_SHAFT_RADIUS = .034;
 const LANCE_TIP_RADIUS = .045;
 const FOREARM_RADIUS = .081;
+const SHIELD_HALF_WIDTH = .245;
+const SHIELD_HALF_HEIGHT = .32;
 const SHIELD_FACE_DEPTH = .145;
 const SHIELD_FACE_HALF_THICKNESS = .027;
+const SHIELD_ROLL = -.12;
+const SHIELD_MOVE_SPEED = .72;
+const SHIELD_MOVE_X = .30;
+const SHIELD_MOVE_Y = .18;
 
 const LANCE_FLIGHT_DURATION = 1.03;
 const LANCE_FLIGHT_SIDE_SPEED = 2.25;
@@ -106,6 +151,7 @@ const IMPACT_BACK_SHIFT = .20;
 
 const play = document.getElementById('play');
 const timeLabel = document.getElementById('time');
+const keyHints = new Map(Array.from(document.querySelectorAll('[data-key]'), key => [key.dataset.key, key]));
 let pausedTime = 0;
 let startedAt = null;
 
@@ -123,6 +169,20 @@ play.addEventListener('click', () => {
       pausedTime = time >= PASS_DURATION ? 0 : time;
       startedAt = performance.now() - 1000 * pausedTime;
    }
+   play.textContent = startedAt === null ? 'Play' : 'Pause';
+});
+
+window.addEventListener('keydown', event => {
+   const hint = keyHints.get(event.code);
+   if (!hint || event.ctrlKey || event.altKey || event.metaKey) return;
+   event.preventDefault();
+   hint.classList.add('pressed');
+});
+window.addEventListener('keyup', event => {
+   keyHints.get(event.code)?.classList.remove('pressed');
+});
+window.addEventListener('blur', () => {
+   for (const hint of keyHints.values()) hint.classList.remove('pressed');
 });
 
 function sampleHorse(side, time) {
@@ -141,6 +201,17 @@ function lanceGripPosition(horse) {
 
 function shieldGripPosition(horse) {
    return [horse.x - horse.side * .39, 1.99 + horse.bob, horse.z - horse.side * .51];
+}
+
+function moveAxis(value, distance, limit, negative, positive) {
+   const forward = keyHints.get(positive).classList.contains('pressed');
+   const backward = keyHints.get(negative).classList.contains('pressed');
+   const direction = Number(forward) - Number(backward);
+   return Math.max(-limit, Math.min(limit, value + direction * distance));
+}
+
+function lerp(from, to, fraction) {
+   return from + (to - from) * fraction;
 }
 
 function Scene() {
@@ -224,12 +295,15 @@ function Scene() {
       { side: -1, coat: material([.24, .22, .20]), cloth: material([.65, .24, .19]), shaft: material([.86, .37, .21]) },
    ];
 
-   // Aim the intact lance at the opposing shield face at the scripted impact time.
+   // Aim each lance at the opposing shield's neutral position.
    for (const rider of riders) {
-      rider.contactGrip = lanceGripPosition(sampleHorse(rider.side, IMPACT_TIME));
-      const target = shieldGripPosition(sampleHorse(-rider.side, IMPACT_TIME));
+      const grip = lanceGripPosition(sampleHorse(rider.side, NEUTRAL_CONTACT_TIME));
+      const target = shieldGripPosition(sampleHorse(-rider.side, NEUTRAL_CONTACT_TIME));
       target[2] += rider.side * SHIELD_FACE_DEPTH;
-      rider.aim = target.map((value, i) => value - rider.contactGrip[i]);
+      const [dx, dy, dz] = target.map((value, i) => value - grip[i]);
+      rider.lanceLength = Math.hypot(dx, dy, dz);
+      rider.lanceYaw = Math.atan2(dx, dz);
+      rider.lancePitch = Math.atan2(dy, Math.hypot(dx, dz));
    }
 
    function place(mesh, color, x, y, z, sx, sy, sz) {
@@ -340,7 +414,7 @@ function Scene() {
       m.pop();
    }
 
-   function drawRider(horse, rider, grip) {
+   function drawRider(horse, rider, grip, shieldGrip) {
       // Draw the opponent's body here. The player model only needs visible arms and equipment.
       if (rider.side < 0) {
          m.push().move(horse.x, horse.bob, horse.z);
@@ -372,11 +446,10 @@ function Scene() {
       place(sphere, steel, ...grip, .084, .066, .103);
 
       // Left forearm, shield rim, painted face, and rear strap.
-      const shieldGrip = shieldGripPosition(horse);
       const shieldElbow = [horse.x - rider.side * .23, 1.87 + horse.bob, horse.z - rider.side * .03];
       rod(shieldElbow, shieldGrip, FOREARM_RADIUS, steel);
-      m.push().move(shieldGrip).turnY(rider.side === 1 ? 0 : Math.PI).turnZ(-.12);
-      place(cylinder, steel, 0, 0, -.095, .245, .32, .038);
+      m.push().move(shieldGrip).turnY(rider.side === 1 ? 0 : Math.PI).turnZ(SHIELD_ROLL);
+      place(cylinder, steel, 0, 0, -.095, SHIELD_HALF_WIDTH, SHIELD_HALF_HEIGHT, .038);
       place(cylinder, rider.cloth, 0, 0, SHIELD_FACE_HALF_THICKNESS - SHIELD_FACE_DEPTH,
             .221, .293, SHIELD_FACE_HALF_THICKNESS);
       place(cube, leather, 0, 0, -.05, .155, .023, .02);
@@ -385,10 +458,11 @@ function Scene() {
 
    function drawLanceFragments(rider, elapsed, breakFrac) {
       // Tumble the detached section about its center and keep both ends above the sand.
-      const [dx, dy, dz] = rider.aim;
+      const { grip, lance } = rider.impact;
+      const [dx, dy, dz] = lance;
       const length = Math.hypot(dx, dy, dz);
       const midpoint = (breakFrac + 1) / 2;
-      const middle = rider.contactGrip.map((value, i) => value + midpoint * rider.aim[i]);
+      const middle = grip.map((value, i) => value + midpoint * lance[i]);
       const air = Math.min(elapsed, LANCE_FLIGHT_DURATION);
       const pitch = (Math.atan2(dy, Math.hypot(dx, dz)) - LANCE_FLIGHT_PITCH_RATE * air) *
                     Math.min(1, 5 * (LANCE_FLIGHT_DURATION - air));
@@ -407,7 +481,7 @@ function Scene() {
 
       // Launch splinters from the original break point as the rider moves away.
       if (elapsed >= SPLINTER_DURATION) return;
-      const fracture = rider.contactGrip.map((value, i) => value + breakFrac * rider.aim[i]);
+      const fracture = grip.map((value, i) => value + breakFrac * lance[i]);
       for (let i = 0; i < SPLINTER_COUNT; i++) {
          const angle = i * 2.4;
          const start = [fracture[0] + SPLINTER_SPREAD_SPEED * elapsed * Math.cos(angle),
@@ -421,44 +495,111 @@ function Scene() {
    }
 
    function drawLance(rider, grip, time) {
-      const elapsed = time - IMPACT_TIME;
-      const end = elapsed < 0 ? 1 : (rider.breakFrac ?? LANCE_BREAK_FRAC);
-      const [dx, dy, dz] = rider.aim;
-      // Lower the lance about the grip. The local Z axis runs from grip at 0 to tip at 1.
-      const t = Math.max(0, Math.min(1, (time - LANCE_LOWER_START) / (IMPACT_TIME - LANCE_LOWER_START)));
-      const aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
-      const pitch = LANCE_RAISED_ANGLE + t * t * (3 - 2 * t) * (aimPitch - LANCE_RAISED_ANGLE);
+      const end = rider.impact ? LANCE_BREAK_FRAC : 1;
+      const [dx, dy, dz] = rider.impact?.lance ?? rider.lance;
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      // The local Z axis runs from the grip at 0 to the tip at 1.
       m.push().move(grip).turnY(Math.atan2(dx, dz)).turnX(-pitch).scale(1, 1, Math.hypot(dx, dy, dz));
       rod([0, 0, -LANCE_TAIL_FRAC], [0, 0, Math.min(end, LANCE_TIP_START_FRAC)], LANCE_SHAFT_RADIUS, rider.shaft);
       rod([0, 0, -LANCE_GRIP_HALF_FRAC], [0, 0, Math.min(end, LANCE_GRIP_HALF_FRAC)], .046, rider.cloth);
       if (end > LANCE_TIP_START_FRAC)
          rod([0, 0, LANCE_TIP_START_FRAC], [0, 0, end], LANCE_TIP_RADIUS, steel);
       m.pop();
-      if (elapsed >= 0)
-         drawLanceFragments(rider, elapsed, end);
+      if (rider.impact)
+         drawLanceFragments(rider, time - rider.impact.time, end);
    }
 
+   function shieldContact(from, to, side) {
+      // Treat the shield face and rim as one target.
+      if (side * from[2] <= SHIELD_FACE_DEPTH || side * to[2] > SHIELD_FACE_DEPTH) return;
+      const t = (side * SHIELD_FACE_DEPTH - from[2]) / (to[2] - from[2]);
+      const x = -side * lerp(from[0], to[0], t);
+      const y = lerp(from[1], to[1], t);
+      const c = Math.cos(SHIELD_ROLL);
+      const s = Math.sin(SHIELD_ROLL);
+      if (Math.hypot((c * x + s * y) / SHIELD_HALF_WIDTH, (c * y - s * x) / SHIELD_HALF_HEIGHT) <= 1)
+         return t;
+   }
+
+   let shieldX = 0;
+   let shieldY = 0;
+   let aimX = 0;
+   let aimY = 0;
+   let previousFrame = performance.now();
    let previousTime = -1;
    this.init = () => setUniform('1f', 'uAspect', canvas.width / canvas.height);
    this.update = () => {
-      const time = playbackTime();
-      if (time === PASS_DURATION && startedAt !== null) {
-         pausedTime = PASS_DURATION;
-         startedAt = null;
+      const now = performance.now();
+      const dt = Math.min(.05, (now - previousFrame) / 1000);
+      previousFrame = now;
+      const looping = startedAt !== null && now - startedAt >= PASS_DURATION * 1000;
+      if (looping) startedAt = now;
+      const time = looping ? 0 : playbackTime();
+
+      if (looping || time < previousTime) {
+         shieldX = shieldY = aimX = aimY = 0;
+         for (const rider of riders) {
+            rider.impact = null;
+            rider.previousTip = null;
+         }
+      }
+      const nextShieldX = moveAxis(shieldX, dt * SHIELD_MOVE_SPEED, SHIELD_MOVE_X, 'KeyA', 'KeyD');
+      const nextShieldY = moveAxis(shieldY, dt * SHIELD_MOVE_SPEED, SHIELD_MOVE_Y, 'KeyS', 'KeyW');
+      const nextAimX = moveAxis(aimX, dt * LANCE_AIM_SPEED, LANCE_AIM_LIMIT, 'ArrowLeft', 'ArrowRight');
+      const nextAimY = moveAxis(aimY, dt * LANCE_AIM_SPEED, LANCE_AIM_LIMIT, 'ArrowDown', 'ArrowUp');
+      if (time === previousTime && shieldX === nextShieldX && shieldY === nextShieldY &&
+          aimX === nextAimX && aimY === nextAimY) return;
+      shieldX = nextShieldX;
+      shieldY = nextShieldY;
+      aimX = nextAimX;
+      aimY = nextAimY;
+
+      const lower = Math.max(0, Math.min(1, (time - LANCE_LOWER_START) / LANCE_LOWER_DURATION));
+      for (const rider of riders) {
+         const isPlayer = rider.side === 1;
+         rider.horse = sampleHorse(rider.side, time);
+         rider.grip = lanceGripPosition(rider.horse);
+         rider.shieldGrip = shieldGripPosition(rider.horse);
+         if (isPlayer) {
+            rider.shieldGrip[0] += shieldX;
+            rider.shieldGrip[1] += shieldY;
+         }
+         const raised = isPlayer ? PLAYER_LANCE_RAISED_ANGLE : LANCE_RAISED_ANGLE;
+         const pitch = lerp(raised, rider.lancePitch, lower * lower * (3 - 2 * lower)) + (isPlayer ? aimY : 0);
+         const yaw = rider.lanceYaw - (isPlayer ? aimX : 0);
+         const length = rider.lanceLength;
+         const horizontal = length * Math.cos(pitch);
+         rider.lance = [horizontal * Math.sin(yaw), length * Math.sin(pitch), horizontal * Math.cos(yaw)];
       }
 
-      // A paused frame only needs to be redrawn when the playhead moves.
-      if (time === previousTime) return;
+      // Resolve contacts against moving shields only when playback advances.
+      for (const [index, rider] of riders.entries()) {
+         if (rider.impact || time === previousTime) continue;
+         const target = riders[1 - index].shieldGrip;
+         const { grip, lance } = rider;
+         const relative = grip.map((value, axis) => value + lance[axis] - target[axis]);
+         const previous = rider.previousTip;
+         const hit = previous ? shieldContact(previous.relative, relative, rider.side) : undefined;
+         if (hit !== undefined) {
+            rider.impact = {
+               time: lerp(previousTime, time, hit),
+               grip: grip.map((value, axis) => lerp(previous.grip[axis], value, hit)),
+               lance: lance.map((value, axis) => lerp(previous.lance[axis], value, hit)),
+            };
+         }
+         rider.previousTip = { relative, grip, lance };
+      }
+
       previousTime = time;
-      play.textContent = startedAt !== null ? 'Pause' : 'Play';
       timeLabel.textContent = `${time.toFixed(2)} / ${PASS_DURATION} s`;
 
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      const player = sampleHorse(1, time);
-      const elapsed = time - IMPACT_TIME;
+      const player = riders[0].horse;
+      const firstImpact = Math.min(...riders.map(rider => rider.impact?.time ?? Infinity));
+      const elapsed = Number.isFinite(firstImpact) ? time - firstImpact : 0;
 
       // Keep the view at the player's eye and layer in the gait, impact jolt, and brief glance.
-      const recoil = elapsed < 0 ? 0 : Math.exp(-IMPACT_DAMPING * elapsed);
+      const recoil = firstImpact <= time ? Math.exp(-IMPACT_DAMPING * elapsed) : 0;
       const lateralJolt = recoil * Math.cos(39 * elapsed);
       const pitchJolt = recoil * Math.cos(31 * elapsed + .65);
       const glance = elapsed > 0 && elapsed < CAMERA_GLANCE_DURATION ?
@@ -473,15 +614,13 @@ function Scene() {
 
       drawArena(time);
       for (const rider of riders) {
-         const horse = rider.side === 1 ? player : sampleHorse(rider.side, time);
+         const { horse, grip, shieldGrip } = rider;
          // Apply the same recoil to the gauntlet and its held lance segment.
-         const grip = lanceGripPosition(horse);
-         grip[0] += .16 * rider.side * recoil;
-         grip[1] -= .15 * recoil;
-         grip[2] += .26 * rider.side * recoil;
+         const jolt = rider.impact ? Math.exp(-IMPACT_DAMPING * (time - rider.impact.time)) : 0;
+         const hand = [grip[0] + .16 * rider.side * jolt, grip[1] - .15 * jolt, grip[2] + .26 * rider.side * jolt];
          drawHorse(horse, rider);
-         drawRider(horse, rider, grip);
-         drawLance(rider, grip, time);
+         drawRider(horse, rider, hand, shieldGrip);
+         drawLance(rider, hand, time);
       }
    };
 }
